@@ -1,0 +1,124 @@
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.articleCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.headerRow {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.metaGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.metaItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}
+
+.title {
+  font-size: var(--text-xl);
+  margin: 0;
+}
+
+.summary {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.angles {
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.mcqToggleRow {
+  padding-top: var(--space-1);
+}
+
+.mcqList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.mcqItem {
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-bg);
+}
+
+.mcqPrompt {
+  font-weight: 700;
+  font-size: var(--text-sm);
+  margin: 0 0 var(--space-2) 0;
+}
+
+.mcqOptions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.mcqBtn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--color-border-strong);
+  background-color: var(--color-surface);
+  text-align: left;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.mcqBtn:hover:not(:disabled) {
+  border-color: var(--color-teal);
+}
+
+.optCorrect {
+  background-color: var(--color-teal-soft);
+  border-color: var(--color-teal);
+  color: var(--color-teal);
+  font-weight: 700;
+}
+
+.optWrong {
+  background-color: var(--color-coral-soft);
+  border-color: var(--color-coral);
+  color: var(--color-coral-dark);
+  font-weight: 700;
+}
+
+.mcqExplain {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+}

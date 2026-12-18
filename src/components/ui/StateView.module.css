@@ -1,0 +1,52 @@
+.stateBox {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: var(--space-10) var(--space-6);
+  background-color: var(--color-surface);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.errorBox {
+  border-style: solid;
+  border-color: rgba(228, 87, 46, 0.35);
+  background-color: #FFFDFC;
+}
+
+.icon {
+  color: var(--color-teal);
+  margin-bottom: var(--space-3);
+}
+
+.errorIcon {
+  color: var(--color-coral-dark);
+}
+
+.spinner {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.title {
+  font-family: var(--font-heading);
+  font-size: var(--text-xl);
+  font-weight: 700;
+  color: var(--color-text);
+  margin-bottom: var(--space-2);
+}
+
+.message {
+  color: var(--color-text-muted);
+  max-width: 44ch;
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
+}

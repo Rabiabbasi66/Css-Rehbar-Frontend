@@ -1,0 +1,184 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import App from '../App';
+
+const authMock = vi.hoisted(() => ({
+  state: { user: null, error: null },
+  listeners: [],
+}));
+
+vi.mock('../services/authService', () => ({
+  ROLES: { STUDENT: 'student', ADMIN: 'admin' },
+  getCurrentSessionUser: () => authMock.state.user,
+  subscribeToAuthState: (onChange) => {
+    authMock.listeners.push(onChange);
+    onChange(authMock.state);
+    return () => {
+      authMock.listeners = authMock.listeners.filter((listener) => listener !== onChange);
+    };
+  },
+  loginWithEmail: vi.fn(async () => authMock.state.user),
+  registerWithEmail: vi.fn(async () => ({
+    profile: authMock.state.user,
+    verificationEmailSent: true,
+  })),
+  signInWithGoogle: vi.fn(async () => authMock.state.user),
+  requestPasswordReset: vi.fn(async ({ email }) => ({ sent: true, email })),
+  resendVerificationEmail: vi.fn(async () => ({
+    sent: true,
+    email: authMock.state.user?.email,
+  })),
+  refreshEmailVerification: vi.fn(async () => authMock.state.user),
+  logoutSession: vi.fn(async () => ({ signedOut: true })),
+  updateProfileSettings: vi.fn(async () => authMock.state.user),
+  deleteAccountRequest: vi.fn(async () => ({ deleted: true })),
+  getAuthToken: vi.fn(async () => 'test-token'),
+}));
+
+const studentUser = {
+  uid: 'test-student',
+  name: 'Test Student',
+  email: 'student@example.com',
+  role: 'student',
+  emailVerified: true,
+  createdAt: new Date().toISOString(),
+  settings: {},
+};
+
+const adminUser = {
+  uid: 'test-admin',
+  name: 'Test Admin',
+  email: 'admin@example.com',
+  role: 'admin',
+  emailVerified: true,
+  createdAt: new Date().toISOString(),
+  settings: {},
+};
+
+function seedUser(user) {
+  authMock.state = { user, error: null };
+}
+
+function renderAt(path) {
+  window.history.pushState({}, '', path);
+  return render(<App />);
+}
+
+beforeEach(() => {
+  authMock.state = { user: null, error: null };
+  authMock.listeners = [];
+});
+
+describe('protected routes (unauthenticated)', () => {
+  it('redirects /tests to the login page', async () => {
+    renderAt('/tests');
+    expect(
+      await screen.findByRole('heading', { name: /log in to css rehbar/i })
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe('/login');
+  });
+
+  it('redirects /ask-ai (Ask AI & writing practice) to the login page', async () => {
+    renderAt('/ask-ai');
+    expect(
+      await screen.findByRole('heading', { name: /log in to css rehbar/i })
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe('/login');
+  });
+
+  it('redirects /profile to the login page', async () => {
+    renderAt('/profile');
+    expect(
+      await screen.findByRole('heading', { name: /log in to css rehbar/i })
+    ).toBeTruthy();
+  });
+
+  it('redirects /prepare to the login page', async () => {
+    renderAt('/prepare');
+    expect(
+      await screen.findByRole('heading', { name: /log in to css rehbar/i })
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe('/login');
+  });
+
+  it('shows a clear session error with retry when the backend cannot be reached', async () => {
+    authMock.state = {
+      user: null,
+      error: new Error('Could not reach the server. Check your internet connection.'),
+    };
+    renderAt('/profile');
+    expect(await screen.findByText(/could not load your session/i)).toBeTruthy();
+    expect(screen.getByText(/could not reach the server/i)).toBeTruthy();
+    expect(screen.getByRole('button', { name: /try again/i })).toBeTruthy();
+  });
+});
+
+describe('protected routes (signed in)', () => {
+  it('lets a verified student open /tests', async () => {
+    seedUser(studentUser);
+    renderAt('/tests');
+    expect(
+      await screen.findByRole('heading', { name: /mock tests, mpt & grand test/i })
+    ).toBeTruthy();
+  });
+
+  it('lets a verified student open /ask-ai', async () => {
+    seedUser(studentUser);
+    renderAt('/ask-ai');
+    expect(
+      await screen.findByRole('heading', { name: /ask ai & writing practice/i })
+    ).toBeTruthy();
+  });
+
+  it('blocks a student from /admin', async () => {
+    seedUser(studentUser);
+    renderAt('/admin');
+    expect(await screen.findByRole('heading', { name: /access restricted/i })).toBeTruthy();
+  });
+
+  it('sends an unverified student from /profile to email verification', async () => {
+    seedUser({ ...studentUser, emailVerified: false });
+    renderAt('/profile');
+    expect(
+      await screen.findByRole('heading', { name: /verify your email address/i })
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe('/verify-email');
+  });
+
+  it('sends an unverified student from /tests and /ask-ai to email verification', async () => {
+    seedUser({ ...studentUser, emailVerified: false });
+    const testsView = renderAt('/tests');
+    expect(
+      await screen.findByRole('heading', { name: /verify your email address/i })
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe('/verify-email');
+    testsView.unmount();
+
+    seedUser({ ...studentUser, emailVerified: false });
+    const prepareView = renderAt('/prepare');
+    expect(
+      await screen.findByRole('heading', { name: /verify your email address/i })
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe('/verify-email');
+    prepareView.unmount();
+
+    seedUser({ ...studentUser, emailVerified: false });
+    renderAt('/ask-ai');
+    expect(
+      await screen.findByRole('heading', { name: /verify your email address/i })
+    ).toBeTruthy();
+    expect(window.location.pathname).toBe('/verify-email');
+  });
+
+  it('lets the admin role open /admin', async () => {
+    seedUser(adminUser);
+    renderAt('/admin');
+    expect(
+      await screen.findByRole(
+        'heading',
+        { name: /admin content console/i },
+        { timeout: 4000 }
+      )
+    ).toBeTruthy();
+  });
+});

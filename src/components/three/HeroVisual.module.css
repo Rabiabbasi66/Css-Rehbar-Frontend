@@ -1,0 +1,20 @@
+.stage {
+  position: relative;
+  width: 100%;
+  min-height: 300px;
+  height: 340px;
+  background: radial-gradient(circle at 50% 45%, #FFFFFF 0%, #EEF3F7 100%);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-lg);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+@media (min-width: 900px) {
+  .stage {
+    height: 390px;
+  }
+}

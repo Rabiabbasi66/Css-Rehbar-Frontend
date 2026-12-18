@@ -1,0 +1,21 @@
+.shell {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 68px;
+}
+
+@media (min-width: 768px) {
+  .shell {
+    padding-bottom: 0;
+  }
+}
+
+.main {
+  flex: 1;
+  padding-block: var(--space-6) var(--space-10);
+}
+
+.main:focus {
+  outline: none;
+}

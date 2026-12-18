@@ -1,0 +1,118 @@
+.wrapper {
+  max-width: 780px;
+  margin-inline: auto;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.title {
+  margin-top: var(--space-2);
+  margin-bottom: var(--space-1);
+  font-size: clamp(1.5rem, 2.5vw, 2rem);
+}
+
+.subtitle {
+  margin: 0;
+  color: var(--color-text-muted);
+  max-width: 56ch;
+  font-size: var(--text-sm);
+}
+
+.questionsList {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.questionBlock {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  background-color: var(--color-bg);
+  margin: 0;
+}
+
+.questionLegend {
+  font-weight: 700;
+  font-size: var(--text-base);
+  color: var(--color-text);
+  padding-inline: var(--space-1);
+  display: flex;
+  gap: var(--space-2);
+}
+
+.qIndex {
+  color: var(--color-teal);
+}
+
+.qArea {
+  color: var(--color-teal);
+  font-size: var(--text-sm);
+  margin-right: var(--space-1);
+}
+
+.optionsGrid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.optionLabel {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--color-border);
+  background-color: var(--color-surface);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  transition: border-color var(--duration-fast) var(--ease-out);
+}
+
+.optionLabel:hover {
+  border-color: var(--color-teal);
+}
+
+.optionSelected {
+  border-color: var(--color-teal);
+  background-color: var(--color-teal-soft);
+  font-weight: 600;
+}
+
+.radioInput {
+  accent-color: var(--color-teal);
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding-top: var(--space-2);
+}
+
+.countText {
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+  font-weight: 600;
+}
+
+.footerActions {
+  display: flex;
+  gap: var(--space-2);
+}

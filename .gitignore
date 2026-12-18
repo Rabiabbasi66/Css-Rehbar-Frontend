@@ -1,0 +1,31 @@
+# Separate backend repository (pushed separately)
+backend/
+
+# Frontend dependencies, build output and local tooling
+node_modules/
+dist/
+.vercel/
+.firebase/
+*.log
+firebase-debug.log
+
+# Local environment files
+.env
+.env.*
+!.env.example
+
+# Firebase service account keys / local secrets
+*firebase-adminsdk*.json
+serviceAccountKey.json
+
+# Python local artifacts (if tools run from repo root)
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# E2E failure screenshots
+e2e/failures/
+
+# Large downloaded past papers
+data/past_papers/
