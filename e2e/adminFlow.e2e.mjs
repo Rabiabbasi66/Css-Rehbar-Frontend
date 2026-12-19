@@ -418,17 +418,19 @@ async function main() {
       const iframe = page.locator(`iframe[title="${PDF_TITLE} PDF"]`);
       await iframe.waitFor({ state: 'visible' });
       const src = await iframe.getAttribute('src');
+      // PDFs require a verified login, so the viewer uses an authenticated
+      // blob object URL rather than a bare backend URL.
       assert(
-        src && /\/api\/past-papers\/[^/]+\/file$/.test(src),
-        `Viewer src is not the backend PDF endpoint: ${src}`
+        src && src.startsWith('blob:'),
+        `Viewer src is not an authenticated blob URL: ${src}`
       );
 
       await page.getByText('PDF Viewer • Past Paper').waitFor();
       const download = page.getByRole('link', { name: /Download PDF/i });
       const href = await download.getAttribute('href');
       assert(
-        href && /\/api\/past-papers\/[^/]+\/file\?download=1$/.test(href),
-        `Download href is not the backend download endpoint: ${href}`
+        href && href.startsWith('blob:'),
+        `Download href is not a blob URL: ${href}`
       );
       const downloadName = await download.getAttribute('download');
       assert(downloadName === PDF_FILE_NAME, `Download name mismatch: ${downloadName}`);

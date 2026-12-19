@@ -100,6 +100,36 @@ export async function apiUpload(path, { formData, token, signal } = {}) {
   return parseResponse(response);
 }
 
+export async function apiBlob(path, { token, signal } = {}) {
+  const headers = { Accept: 'application/pdf,application/octet-stream' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response;
+  try {
+    response = await fetch(toApiUrl(path), { method: 'GET', headers, signal });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw networkError();
+  }
+
+  if (!response.ok) {
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    const apiError = payload?.error;
+    throw new ApiError(apiError?.message || 'The file could not be downloaded.', {
+      status: response.status,
+      code: apiError?.code || 'REQUEST_FAILED',
+      details: apiError?.details || null,
+    });
+  }
+
+  return response.blob();
+}
+
 export async function simulateRequest(
   resolver,
   { delayMs = DEFAULT_DELAY_MS, simulateError = false, errorMessage = 'Unable to load sample data.' } = {}
