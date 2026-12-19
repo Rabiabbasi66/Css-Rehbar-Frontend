@@ -1,0 +1,59 @@
+# Phase 3 Pipeline Status
+
+Past-paper content pipeline: **download → extract text → split questions →
+import to `past_questions` → tag topics → reports**.
+
+- Raw PDFs live in `data/past_papers/raw/` (gitignored, re-downloadable).
+- Excluded from question splitting for now: Arabic, Balochi, Pashto,
+  Persian, Punjabi, Sindhi, Urdu Literature ("unsupported by parser").
+- AI tagging uses the Gemini free tier with a daily cap, pause between
+  calls, and a response cache. Run `--dry-run` first to see how many calls
+  are needed.
+
+Commands are listed in `docs/HANDOFF.md` and each script's `--help`.
+
+## How to run (on your computer, from `D:\CSS Rehbar`)
+
+File-based jobs (no database needed):
+
+```bash
+# 1. Download any missing PDFs from fpsc.gov.pk (skips existing)
+backend/.venv/Scripts/python.exe backend/scripts/download_past_papers.py
+
+# 2. Extract text from every PDF -> data/past_papers/text/
+backend/.venv/Scripts/python.exe backend/scripts/extract_past_paper_text.py
+
+# 3. Split questions -> data/past_papers/parsed/*.json
+backend/.venv/Scripts/python.exe backend/scripts/parse_past_papers.py
+```
+
+Database jobs (use `backend/.env` credentials; safe to re-run):
+
+```bash
+# 4. Import questions into MongoDB (dry-run first)
+backend/.venv/Scripts/python.exe backend/scripts/import_past_questions.py --dry-run
+backend/.venv/Scripts/python.exe backend/scripts/import_past_questions.py
+
+# 5. Tag topics: code rules first, then AI. ALWAYS dry-run before --ai.
+backend/.venv/Scripts/python.exe backend/scripts/tag_past_questions.py --dry-run
+backend/.venv/Scripts/python.exe backend/scripts/tag_past_questions.py --ai
+```
+
+Reports (work offline from the parsed cache, or `--source db`):
+
+```bash
+backend/.venv/Scripts/python.exe backend/scripts/past_paper_reports.py --sample --counts --coverage
+backend/.venv/Scripts/python.exe backend/scripts/past_paper_reports.py --frequency --source db
+```
+
+<!-- PIPELINE-STATUS:START -->
+
+## Auto-updated job status
+
+| Job | Status | Progress | Updated |
+| --- | --- | --- | --- |
+| `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
+| `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-19T16:02:46 |
+
+<!-- PIPELINE-STATUS:END -->
