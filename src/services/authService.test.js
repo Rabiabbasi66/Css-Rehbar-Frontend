@@ -141,6 +141,30 @@ describe('roles and login', () => {
     expect(profile.role).toBe('student');
   });
 
+  it('passes the personal-mode allowlist error from the backend on login', async () => {
+    const before = getCurrentSessionUser();
+    const user = makeFirebaseUser({ email: 'stranger@example.com' });
+    mocks.firebase.signInWithEmailAndPassword.mockResolvedValue({ user });
+    fetchMock.mockResolvedValue(
+      makeResponse(403, {
+        error: {
+          code: 'EMAIL_NOT_ALLOWED',
+          message: 'This app is in personal mode. This email is not on the allowed list.',
+        },
+      })
+    );
+
+    await expect(
+      loginWithEmail({ email: 'stranger@example.com', password: 'password123' })
+    ).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 403,
+      code: 'EMAIL_NOT_ALLOWED',
+      message: 'This app is in personal mode. This email is not on the allowed list.',
+    });
+    expect(getCurrentSessionUser()).toBe(before);
+  });
+
   it('requires email and password and maps Firebase errors clearly', async () => {
     await expect(loginWithEmail({ email: '', password: '' })).rejects.toThrow(/required/i);
     expect(mocks.firebase.signInWithEmailAndPassword).not.toHaveBeenCalled();

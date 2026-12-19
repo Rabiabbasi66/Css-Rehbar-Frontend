@@ -39,6 +39,47 @@
   color: var(--color-text-muted);
 }
 
+.autosaveError {
+  color: var(--color-coral-dark);
+  font-weight: 600;
+}
+
+.errorWrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.errorActions {
+  display: flex;
+  justify-content: center;
+}
+
+.shortageCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.submitError {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background-color: var(--color-coral-soft);
+  border: 1px solid rgba(228, 87, 46, 0.35);
+  color: var(--color-coral-dark);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.submitError span {
+  flex: 1;
+  min-width: 200px;
+}
+
 .timerPill {
   display: inline-flex;
   align-items: center;

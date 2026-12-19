@@ -1,6 +1,6 @@
 # CSS Rehbar Backend API Specification
 
-This document defines the backend contract required to replace the marked sample services in `/src/services/`.
+This document defines the backend contract for CSS Rehbar. Test attempts, scores, weak areas and history are server-owned; the client only renders public attempt data.
 
 ---
 
@@ -14,6 +14,7 @@ This document defines the backend contract required to replace the marked sample
 - **Role Assignment (Server Only):** The client never chooses or sends a role. Registration (email/password or Google) **always** creates a MongoDB `student` with a server-set `createdAt`; any `role`, `createdAt`, `uid` or `emailVerified` sent by the client must be ignored. Only the server can grant `admin` — the role is stored in MongoDB and enforced from the database, not from client input or token claims.
 - **Verified Email:** Study features require a verified email. Google accounts are treated as verified. Unverified accounts can read `GET /api/me` and delete their account, but study endpoints, writing settings, and admin routes return `403 EMAIL_NOT_VERIFIED`.
 - **Role Management CLI:** Admins are real Firebase accounts promoted server-side with `backend/.venv/Scripts/python.exe backend/scripts/admin_role.py promote --email user@example.com` (use `demote` to revoke). Each change is appended to the `role_audit_log` collection. The user must sign in once before promotion so their MongoDB profile exists.
+- **App Modes (`APP_MODE`):** `personal` (default) restricts every authenticated endpoint to emails listed in `ALLOWED_EMAILS` (comma-separated, case-insensitive). Other verified accounts receive `403 EMAIL_NOT_ALLOWED` and no MongoDB profile is created. `production` ignores `ALLOWED_EMAILS` and applies normal verified-email rules. See `docs/FREE_MODE.md` and `docs/PRODUCTION_SWITCH.md`.
 - **Curriculum Seed CLI:** Load the default curriculum with `backend/.venv/Scripts/python.exe -m scripts.seed_curriculum` from `/backend`. The command is idempotent and only replaces subjects marked with the default seed key.
 - **Ownership & Input Limits:** All study plan, mistake, and bookmark data is keyed by the verified token's `uid`. Client-supplied owner fields are rejected with `422`, and every read/update/delete filters by the token's `uid`. Write request bodies are capped at 64 KB (`413 PAYLOAD_TOO_LARGE`) and fields have strict length limits.
 - **Production Hardening:** Set `ENVIRONMENT=production` on the server to disable `/docs`, `/redoc`, `/openapi.json` and to hide detailed readiness checks from `/api/health/ready`.
@@ -211,21 +212,33 @@ All endpoints in this section require a verified `student` or `admin` user and o
 
 ### `GET /api/past-papers?subject=All&year=All`
 - **Role:** Public or `student` | `admin`
+- **Behavior:** Returns uploaded past papers from MongoDB, newest first. `subject` and `year` default to `All`; a specific subject/year filters exactly (non-matching filters return an empty list).
 - **Response (`200`):**
 ```json
 {
   "papers": [
     {
-      "id": "pp-pa-2024",
+      "id": "pp-0f2c...",
       "subject": "Pakistan Affairs",
       "year": 2024,
       "paperCode": "CE-05",
-      "title": "Pakistan Affairs — FPSC CSS Written Paper 2024",
-      "pdfUrl": "https://storage.example.com/papers/pp-pa-2024.pdf"
+      "title": "Pakistan Affairs Paper 2024",
+      "fileName": "pakistan-affairs-2024.pdf",
+      "fileSize": 84213,
+      "source": "upload",
+      "uploadedAt": "2026-12-19T10:00:00Z",
+      "pdfUrl": "/api/past-papers/pp-0f2c.../file"
     }
   ]
 }
 ```
+- `pdfUrl` is a backend-relative path; the frontend resolves it against `VITE_API_BASE_URL`. Storage keys and uploader IDs are never exposed.
+
+### `GET /api/past-papers/{paper_id}/file`
+- **Role:** Public or `student` | `admin`
+- **Query:** `download=true` returns the PDF as an attachment; default is inline for the viewer.
+- **Response (`200`):** Raw PDF bytes with `Content-Type: application/pdf`, a sanitized `Content-Disposition` filename, `Cache-Control: private, max-age=300`, and `X-Content-Type-Options: nosniff`.
+- **Errors:** `404 PAST_PAPER_NOT_FOUND` when metadata is missing, `404 PAST_PAPER_FILE_NOT_FOUND` when stored bytes are missing, `503 STORAGE_UNAVAILABLE` when the storage backend fails.
 
 ### `GET /api/current-affairs`
 - **Role:** Public or `student` | `admin`
@@ -295,123 +308,243 @@ All endpoints here require a verified `student` or `admin` user. Data is stored 
 
 ---
 
-## 7. Tests, MPT (200 MCQs) & Grand Test
+## 7. Tests, MPT (200 MCQs) & Grand Test (Server-Side)
 
-### `GET /api/tests/eligibility`
-- **Role:** `student` | `admin`
-- **Note:** Backend calculates days elapsed from `user.createdAt` (Mock Test unlocks after 7 days, then weekly; Grand Test unlocks after 90 days).
+All endpoints in this section require a verified `student` or `admin` user and operate only on the token's own `uid`. Question selection, timing, autosave, scoring, unlock rules, weak areas and history are enforced on the server. Correct answers (`correctIndex`) and internal MCQ IDs (`mcqId`) are never returned in an active attempt, resume response, history, or submitted result.
+
+### Server Settings (environment names only; no secrets)
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `MPT_PASS_MARK` | `66` | Official FPSC MPT qualifying mark (33% of 200) |
+| `MPT_DURATION_MINUTES` | `200` | Official MPT duration |
+| `MPT_MARKS_PER_CORRECT` | `1` | Marks added per correct MPT answer |
+| `MPT_NEGATIVE_MARKING` | `0` | Marks subtracted per wrong MPT answer (FPSC rules do not mention negative marking) |
+| `MPT_WEAK_AREA_THRESHOLD_PERCENT` | `45` | Sections below this percentage are saved as weak areas |
+| `GRAND_TOTAL_QUESTIONS` | `100` | Grand Test question count |
+| `GRAND_DURATION_MINUTES` | `180` | Grand Test duration |
+| `GRAND_TOTAL_MARKS` | `100` | Grand Test total marks |
+| `GRAND_PASS_MARK` | `40` | Grand Test pass mark |
+| `GRAND_MARKS_PER_CORRECT` | `1` | Marks per correct Grand Test answer |
+| `GRAND_NEGATIVE_MARKING` | `0` | Negative marking for Grand Test |
+| `GRAND_WEAK_AREA_THRESHOLD_PERCENT` | `45` | Subject threshold for weak weighting |
+| `GRAND_WEAK_SUBJECT_WEIGHT` | `2` | Extra weight for weak subjects |
+| `GRAND_NORMAL_SUBJECT_WEIGHT` | `1` | Weight for normal subjects |
+| `EXAM_MOCK_UNLOCK_DAYS` | `7` | Days after `user.createdAt` before first MPT |
+| `EXAM_MOCK_INTERVAL_DAYS` | `7` | Days between MPT attempts |
+| `EXAM_GRAND_UNLOCK_DAYS` | `90` | Days after `user.createdAt` before Grand Test |
+
+Official FPSC MPT references used for defaults:
+- MPT Rules (S.R.O. No. 1516(I)/2021 amending CSS CE Rules 2019): `https://www.fpsc.gov.pk/uploads/content/1785754052817_MPT_Rules.pdf` (page: `https://www.fpsc.gov.pk/MPTandMAIN?section=MPT%20Rules`)
+- FPSC FAQ (Q18: at least 33% marks, 66 out of 200): `https://www.fpsc.gov.pk/api/information-desk/entries`
+- CE-2027 MPT notice: `https://www.fpsc.gov.pk/uploads/content/1785753970885_MPT_CE-2027.pdf`
+
+### `GET /api/tests/overview`
+- **Role:** verified `student` | `admin`
+- **Behavior:** Expires stale in-progress attempts, then returns server config, unlock rules, eligibility from `user.createdAt` and latest MPT `submittedAt`, active attempts, weak areas, and Grand Test subject selection status.
 - **Response (`200`):**
 ```json
 {
-  "daysSinceJoined": 1,
-  "mockTestUnlocked": false,
-  "nextMockUnlockDate": "2026-12-17T08:00:00Z",
-  "grandTestUnlocked": false,
-  "grandTestUnlockDate": "2027-03-10T08:00:00Z"
+  "serverTime": "2026-12-19T09:00:00Z",
+  "config": {
+    "mpt": {
+      "id": "mpt-200",
+      "examType": "mpt",
+      "title": "CSS MPT Full-Length Simulator",
+      "totalQuestions": 200,
+      "durationMinutes": 200,
+      "totalMarks": 200,
+      "passMark": 66,
+      "marksPerCorrect": 1,
+      "negativeMarking": 0,
+      "weakAreaThresholdPercent": 45,
+      "sections": [
+        { "id": "general-abilities", "name": "General Abilities", "count": 60 },
+        { "id": "english", "name": "English", "count": 50 },
+        { "id": "general-knowledge", "name": "General Knowledge", "count": 50 },
+        { "id": "islamic-studies", "name": "Islamic Studies", "count": 20 },
+        { "id": "urdu", "name": "Urdu", "count": 20 }
+      ]
+    },
+    "grand": {
+      "id": "grand-test",
+      "examType": "grand",
+      "title": "CSS Grand Test — Compulsory & Optional",
+      "unlockAfterDays": 90,
+      "totalQuestions": 100,
+      "durationMinutes": 180,
+      "totalMarks": 100,
+      "passMark": 40,
+      "marksPerCorrect": 1,
+      "negativeMarking": 0,
+      "weakAreaThresholdPercent": 45,
+      "weakSubjectWeight": 2,
+      "normalSubjectWeight": 1
+    }
+  },
+  "unlock": {
+    "mockTestUnlockDays": 7,
+    "mockTestIntervalDays": 7,
+    "grandTestUnlockDays": 90
+  },
+  "eligibility": {
+    "daysSinceJoined": 10,
+    "mockTestUnlocked": false,
+    "grandTestUnlocked": false,
+    "mockLockReason": "cooldown",
+    "grandLockReason": "signup",
+    "mockDaysRemaining": 7,
+    "grandDaysRemaining": 80,
+    "nextMockUnlockDate": "2026-12-26T09:00:00Z",
+    "mockCooldownUntil": "2026-12-26T09:00:00Z",
+    "grandTestUnlockDate": "2027-03-19T09:00:00Z",
+    "devOverrideEnabled": true,
+    "devOverride": "auto"
+  },
+  "activeAttempts": {
+    "mpt": {
+      "id": "att-...",
+      "examType": "mpt",
+      "startedAt": "...",
+      "expiresAt": "...",
+      "lastSavedAt": "...",
+      "answeredCount": 2,
+      "currentIndex": 1
+    },
+    "grand": null
+  },
+  "weakAreas": {
+    "sectionIds": ["general-abilities"],
+    "subjectIds": [],
+    "effectiveWeakSubjectIds": ["general-science-ability"]
+  },
+  "grandSelection": {
+    "selectedOptionalIds": ["international-relations"],
+    "valid": false,
+    "marks": 200,
+    "errors": ["Optional subjects must total exactly 600 marks (currently 200)."]
+  }
 }
 ```
+- Lock reasons: `mockLockReason` is `null | "signup" | "cooldown" | "dev-locked"`; `grandLockReason` is `null | "signup" | "dev-locked"`.
 
-### `GET /api/tests/mpt`
-- **Role:** `student` | `admin` (Backend must verify eligibility!)
-- **Response (`200`):**
+### `PUT /api/tests/dev-override`
+- **Role:** verified `student` | `admin`, **personal mode only** (`APP_MODE=personal`)
+- **Request:** `{ "mode": "auto" | "force-locked" | "force-unlocked" }`
+- **Response (`200`):** Updated overview object; saved on the server profile (`users.settings.devLockOverride`).
+- **Errors:** `403 DEV_OVERRIDE_DISABLED` in production mode; `422 VALIDATION_ERROR` for an invalid mode.
+
+### `POST /api/tests/attempts`
+- **Role:** verified `student` | `admin`
+- **Request:** `{ "examType": "mpt" }` or `{ "examType": "grand" }`
+- **Behavior:** Starts a new server-generated attempt or resumes the user's active attempt for that exam type. Expired active attempts are auto-finalized with `autoSubmitted: true`. Question pools come only from approved MCQs, with no repeated questions. MPT uses 60 General Abilities / 50 English / 50 General Knowledge / 20 Islamic Studies / 20 Urdu. Grand Test uses the 6 compulsory subjects plus the selected optional subjects (exactly 600 marks), giving weak subjects extra weight.
+- **Response (`200`):** `{ "attempt": { ... }, "resumed": true | false }` where an active attempt is:
 ```json
 {
-  "rules": {
-    "totalQuestions": 200,
-    "durationMinutes": 200,
-    "passMark": 66,
-    "marksPerCorrect": 1,
-    "negativeMarking": 0,
-    "sections": [
-      { "id": "general-abilities", "name": "General Abilities", "count": 60 },
-      { "id": "english", "name": "English", "count": 50 },
-      { "id": "general-knowledge", "name": "General Knowledge", "count": 50 },
-      { "id": "islamic-studies", "name": "Islamic Studies", "count": 20 },
-      { "id": "urdu", "name": "Urdu", "count": 20 }
-    ]
-  },
+  "id": "att-...",
+  "examType": "mpt",
+  "status": "in_progress",
+  "startedAt": "2026-12-19T09:00:00Z",
+  "expiresAt": "2026-12-19T12:20:00Z",
+  "serverTime": "2026-12-19T09:00:00Z",
+  "durationMinutes": 200,
+  "lastSavedAt": "2026-12-19T09:00:00Z",
+  "answers": { "q-1": 0 },
+  "flaggedIds": ["q-1"],
+  "currentIndex": 1,
+  "rules": { "...": "same shape as overview config plus exam sections" },
+  "meta": {},
   "questions": [
     {
-      "id": "mpt-q-1",
+      "id": "q-1",
       "number": 1,
       "sectionId": "general-abilities",
       "sectionName": "General Abilities",
       "isUrdu": false,
       "prompt": "...",
-      "options": ["...", "...", "...", "..."]
+      "options": ["A", "B", "C", "D"]
     }
   ]
 }
 ```
-*(Note: Do not return `correctIndex` to the client during an active exam; score on the server in `POST /api/tests/mpt/submit`.)*
+- If the resumed attempt expired, returns `{ "attempt": <submitted attempt>, "resumed": false }`.
+- **Errors:**
+  - `403 EXAM_LOCKED` with `details: { examType, reason, unlockDate, daysRemaining }`
+  - `409 GRAND_TEST_SUBJECTS_REQUIRED` with `details: { selectedOptionalIds, marks, errors }`
+  - `409 INSUFFICIENT_APPROVED_QUESTIONS` with `details: { examType, shortages: [{ sectionId, sectionName, required, available }] }`; message states questions are never repeated to fill a paper.
+  - `409 GRAND_TEST_CONFIG_INVALID` if the configured Grand Test question count cannot cover the subjects.
 
-### `PUT /api/tests/mpt/autosave`
-- **Role:** `student` | `admin`
-- **Request:** `{ "answers": { "mpt-q-1": 2 }, "flaggedIds": ["mpt-q-4"], "secondsLeft": 11420 }`
+### `GET /api/tests/attempts/{attempt_id}`
+- **Role:** verified owner only
+- **Behavior:** Returns `{ "attempt": <active attempt JSON> }` while in progress; returns `{ "attempt": <submitted attempt> }` if already submitted or expired. Another user's or unknown ID returns `404 ATTEMPT_NOT_FOUND`.
 
-### `POST /api/tests/mpt/submit`
-- **Role:** `student` | `admin`
-- **Request:** `{ "answers": { "mpt-q-1": 2 }, "autoSubmitted": false }`
+### `PATCH /api/tests/attempts/{attempt_id}`
+- **Role:** verified owner only
+- **Request:** `{ "answers": { "q-1": 0 }, "flaggedIds": ["q-1"], "currentIndex": 1 }` (all fields required; unknown fields rejected).
+- **Validation:** question IDs must belong to the attempt; option numbers must be in range; flags must be known IDs; index must be within range. Invalid progress returns `422 INVALID_ATTEMPT_PROGRESS`.
+- **Response (`200`):** `{ "attempt": <progress JSON> }` with `id`, `examType`, `status: "in_progress"`, `startedAt`, `expiresAt`, `serverTime`, `durationMinutes`, `lastSavedAt`, `answers`, `flaggedIds`, `currentIndex`. If the attempt just expired or was already submitted, returns the submitted attempt instead.
+
+### `POST /api/tests/attempts/{attempt_id}/submit`
+- **Role:** verified owner only
+- **Request:** optional `{ "answers": { ... }, "flaggedIds": [...], "currentIndex": 1 }`; when omitted, the server uses the last autosaved progress. Late/invalid answers after expiry are ignored and the attempt is auto-finalized.
+- **Behavior:** Idempotent; calling submit again returns the same submitted result.
 - **Response (`200`):**
 ```json
 {
-  "totalScore": 74,
-  "totalPossible": 200,
-  "passMark": 66,
-  "passed": true,
-  "sections": [
-    { "id": "general-abilities", "name": "General Abilities", "score": 28, "total": 60, "percent": 47 }
-  ],
-  "weakAreas": [
-    { "id": "urdu", "name": "Urdu", "score": 6, "total": 20, "percent": 30 }
-  ]
-}
-```
-
-### `GET /api/tests/grand`
-- **Role:** `student` | `admin` (Backend must verify the user has selected optional subjects totalling exactly 600 marks and that the 90-day Grand Test unlock has elapsed)
-- **Composition:** Compulsory subjects plus the user's chosen optional subjects only. Question counts are allocated per subject using the server's configurable rules, giving extra weight to the user's recorded weak subjects (default weight `2` vs `1`, threshold `45%`).
-- **Response (`200`):**
-```json
-{
-  "rules": {
-    "totalQuestions": 100,
-    "durationMinutes": 180,
-    "totalMarks": 100,
-    "passMark": 40,
-    "marksPerCorrect": 1,
-    "negativeMarking": 0,
-    "weakAreaThresholdPercent": 45,
-    "weakSubjectWeight": 2,
-    "normalSubjectWeight": 1,
-    "sections": [
-      { "id": "english-essay", "name": "English Essay", "count": 8, "kind": "compulsory" },
-      { "id": "international-relations", "name": "International Relations", "count": 14, "kind": "optional" }
-    ]
-  },
-  "questions": [
-    {
-      "id": "grand-q-1",
-      "number": 1,
-      "sectionId": "english-essay",
-      "sectionName": "English Essay",
-      "subjectKind": "compulsory",
-      "isUrdu": false,
-      "prompt": "...",
-      "options": ["...", "...", "...", "..."]
+  "attempt": {
+    "id": "att-...",
+    "examType": "mpt",
+    "status": "submitted",
+    "startedAt": "2026-12-19T09:00:00Z",
+    "submittedAt": "2026-12-19T09:40:00Z",
+    "autoSubmitted": false,
+    "totalQuestions": 200,
+    "durationMinutes": 200,
+    "rules": { "...": "exam rules including sections" },
+    "meta": {},
+    "result": {
+      "totalScore": 1,
+      "totalPossible": 200,
+      "passMark": 66,
+      "passed": false,
+      "totalAttempted": 2,
+      "totalCorrect": 1,
+      "totalWrong": 1,
+      "autoSubmitted": false,
+      "sections": [
+        {
+          "id": "general-abilities",
+          "name": "General Abilities",
+          "total": 60,
+          "attempted": 2,
+          "correct": 1,
+          "wrong": 1,
+          "score": 1,
+          "percent": 2
+        }
+      ],
+      "weakAreas": [
+        {
+          "id": "general-abilities",
+          "name": "General Abilities",
+          "total": 60,
+          "attempted": 2,
+          "correct": 1,
+          "wrong": 1,
+          "score": 1,
+          "percent": 2
+        }
+      ]
     }
-  ]
+  }
 }
 ```
+- `score = max(0, correct * marksPerCorrect - wrong * negativeMarking)` per section and overall. Weak areas are sections/subjects below the configured threshold and are saved per user (`weak_areas` collection). Submitted payloads never include the question list or correct answers.
+- **Errors:** `404 ATTEMPT_NOT_FOUND`, `422 INVALID_ATTEMPT_PROGRESS`, `503 DATABASE_UNAVAILABLE`.
 
-### `PUT /api/tests/grand/autosave`
-- **Role:** `student` | `admin`
-- **Request:** `{ "answers": { "grand-q-1": 2 }, "flaggedIds": [], "secondsLeft": 10020 }`
-
-### `POST /api/tests/grand/submit`
-- **Role:** `student` | `admin`
-- **Request:** `{ "answers": { "grand-q-1": 2 }, "autoSubmitted": false }`
-- **Response (`200`):** Same shape as MPT submit; `sections` and `weakAreas` are per subject and update the user's weak-subject profile.
+### `GET /api/tests/history`
+- **Role:** verified `student` | `admin` (own attempts only)
+- **Response (`200`):** `{ "attempts": [ <submitted attempt>, ... ] }`, newest first, up to 30 attempts. Each item includes section scores and weak areas; no active questions or `correctIndex`.
 
 ---
 
@@ -452,40 +585,39 @@ All endpoints here require a verified `student` or `admin` user. Data is stored 
 
 ## 9. Admin Endpoints (`admin` Role Required)
 
-All admin endpoints must check the caller's server-assigned role on every request and return `403 Forbidden` for `student` or unauthenticated callers. The frontend mock enforces the same rule in `adminService` by reading the current session user before every admin action; the `/admin` route guard is only a UX convenience.
+All admin endpoints verify the Firebase ID token, require a verified email, and check the caller's MongoDB role on every request. A `student` receives `403 FORBIDDEN`; an unverified account receives `403 EMAIL_NOT_VERIFIED`. The `/admin` route guard is only a UX convenience.
 
 ### `/api/admin/*` role guard
-- Every admin endpoint verifies the Firebase ID token, requires a verified email, and checks the caller's MongoDB role. A `student` receives `403 FORBIDDEN`; an unverified account receives `403 EMAIL_NOT_VERIFIED`.
-- `GET /api/admin/ping` is the current guard endpoint and returns `{ "status": "ok", "role": "admin" }` for admins.
+- `GET /api/admin/ping` returns `{ "status": "ok", "role": "admin" }` for admins.
 
-### Mock storage (frontend only)
-- Uploaded PDF metadata lives in `localStorage` under `css_rehbar_admin_pdfs_v1`.
-- The actual PDF bytes live in IndexedDB database `css_rehbar_files`, object store `pdfs` (keyPath `id`), and are read back as a `Blob` for the viewer/download link. A metadata record whose bytes are missing shows an error in the viewer instead of a broken frame.
-- MCQ records (`pending` | `approved` | `rejected`) live in `localStorage` under `css_rehbar_admin_mcqs_v1`.
-- Only `approved` MCQs are exposed to students: they are merged into lesson quizzes, the MPT, and the Grand Test. Pending and rejected records are filtered out everywhere.
+### Storage and content behavior
+- **Replaceable file storage:** `backend/app/services/file_storage.py` defines `FileStorage` (`save` / `read` / `delete`). `STORAGE_BACKEND=mongodb` is the default and stores PDF bytes in MongoDB collection `past_paper_files` as BSON `Binary` under key `{paperId}.pdf`; metadata lives separately in collection `past_papers`. `STORAGE_BACKEND=local` writes under `backend/storage/` for local development only and must not be used on Vercel (ephemeral filesystem).
+- **Upload validation:** filename must end in `.pdf`; MIME must be `application/pdf`, `application/octet-stream`, or empty; title, subject, and 4-digit year are validated; empty files are rejected (`400 EMPTY_FILE`); files over `MAX_PDF_BYTES` (default 5 MB) are rejected (`413 PAYLOAD_TOO_LARGE`); bytes must start with `%PDF` (`400 INVALID_PDF`). Unsupported file types return `415 UNSUPPORTED_FILE_TYPE`. If metadata saving fails after bytes are stored, the stored blob is deleted.
+- **Body and rate limits:** upload requests allow `MAX_PDF_BYTES + 64 KB` multipart overhead; all other write bodies are capped at 64 KB (`413 PAYLOAD_TOO_LARGE`). Rate limits are applied per client IP (`RATE_LIMIT_DEFAULT=120/minute`, `RATE_LIMIT_WRITE=60/minute`, `RATE_LIMIT_ADMIN_UPLOAD=20/hour`) and return `429 RATE_LIMITED` with `Retry-After`; CORS headers are present on these responses.
+- **Approved MCQs only:** `pending` and `rejected` MCQs are filtered out of every student-facing response. Approved MCQs are merged server-side into `GET /api/curriculum` under an `approved-topic-*` topic, and are the only question source for server-built MPT and Grand Test attempts (`POST /api/tests/attempts`). There is no public endpoint that exposes pending MCQs or answers before submission.
 
 ### `GET /api/admin/content`
 - **Role:** `admin` **only**
-- **Response (`200`):** `{ "pdfs": [...], "mcqs": [...] }` for the admin console.
+- **Response (`200`):** `{ "pdfs": [...], "mcqs": [...] }` with all uploaded PDF metadata and all MCQ records for the review console.
 
 ### `POST /api/admin/past-papers`
-- **Role:** `admin` **only** (backend must reject `student` with `403 Forbidden`)
+- **Role:** `admin` **only**, rate-limited by `RATE_LIMIT_ADMIN_UPLOAD`
 - **Request:** `multipart/form-data` (`file`, `title`, `subject`, `year`)
-- **Validation:** accept PDF only (`.pdf` filename and/or `application/pdf` MIME, reject other types with `400`/`415`), reject empty files and files larger than **5 MB** (`413`), and require a valid subject, 4-digit year, and non-empty title.
-- **Storage:** the backend must persist the actual file bytes (object storage/Firebase Storage in production; IndexedDB in the frontend mock) and save metadata separately. If metadata saving fails, the stored blob must be cleaned up.
-- **Response (`201`):** Created past paper metadata (including `source: "upload"`, `fileSize`, `fileName`, `subject`, `year`, and stored `pdfUrl`) so the paper appears in `GET /api/past-papers` under that subject and year.
+- **Validation:** see upload validation above (PDF only, non-empty, max **5 MB**, valid subject/year/title).
+- **Storage:** bytes are persisted through the `FileStorage` interface (MongoDB by default) and metadata separately in `past_papers`. If metadata saving fails, the stored blob is cleaned up.
+- **Response (`201`):** Created past paper metadata (including `source: "upload"`, `fileSize`, `fileName`, `subject`, `year`, `uploadedAt`, and backend-relative `pdfUrl`) so the paper appears in `GET /api/past-papers` under that subject and year.
 
 ### `GET /api/admin/mcqs/pending`
 - **Role:** `admin` **only**
-- **Response (`200`):** List of pending MCQs with `id`, `subject`, `year`, `prompt`, `options`, `correctIndex`, `status`.
+- **Response (`200`):** `{ "mcqs": [...] }` — pending MCQs with `id`, `subject`, `year`, `prompt`, `options`, `correctIndex`, `status`.
 
 ### `POST /api/admin/mcqs`
 - **Role:** `admin` **only**
-- **Request:** `{ "subject": "...", "year": "2024", "prompt": "...", "options": ["A", "B", "C", "D"], "correctIndex": 0 }`
-- **Validation:** valid subject and year, non-empty prompt, exactly four non-empty options, and `correctIndex` pointing at one of them. New records are always created with `status: "pending"` and must never be returned to students until approved.
+- **Request:** `{ "subject": "...", "year": "2024", "prompt": "...", "options": ["A", "B", "C", "D"], "correctIndex": 0 }` (unknown fields rejected with `422`)
+- **Validation:** canonical subject from the catalog, 4-digit year 2000–2100, non-empty prompt (max 1000 chars), exactly four non-empty unique options (max 500 chars each), and integer `correctIndex` 0–3. New records are always created with `status: "pending"` and are never returned to students until approved.
 - **Response (`201`):** Created pending MCQ record.
 
 ### `PATCH /api/admin/mcqs/:id`
 - **Role:** `admin` **only**
 - **Request:** `{ "decision": "approved" }` (`"approved"` | `"rejected"`)
-- **Response (`200`):** Updated MCQ record. Approved questions become eligible for `GET /api/curriculum`, the MPT, and the Grand Test; rejected ones remain hidden from all student-facing endpoints.
+- **Response (`200`):** Updated MCQ record. Approved questions appear in `GET /api/curriculum` and become eligible for server-built MPT and Grand Test papers; rejected ones remain hidden from all student-facing endpoints and test attempts. Unknown IDs return `404 MCQ_NOT_FOUND`; invalid decisions return `422 VALIDATION_ERROR`.

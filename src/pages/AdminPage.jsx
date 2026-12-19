@@ -264,7 +264,7 @@ export function AdminPage() {
                 className={styles.srOnly}
               />
               <p className={styles.dropHint}>
-                PDF only • Up to {MAX_PDF_LABEL} • Stored in this browser
+                PDF only • Up to {MAX_PDF_LABEL} • Stored on server
               </p>
 
               {selectedFile && (
@@ -309,10 +309,10 @@ export function AdminPage() {
                 <p className={styles.progressText} role="status">
                   {uploadProgress < 25
                     ? 'Checking PDF...'
-                    : uploadProgress < 70
-                      ? 'Saving PDF file in browser storage...'
+                    : uploadProgress < 80
+                      ? 'Uploading PDF to server...'
                       : uploadProgress < 100
-                        ? 'Publishing to Past Papers...'
+                        ? 'Refreshing Past Papers...'
                         : 'Done'}{' '}
                   {uploadProgress}%
                 </p>

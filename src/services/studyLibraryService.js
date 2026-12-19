@@ -1,66 +1,11 @@
-import { apiRequest, simulateRequest } from './apiClient';
+import { apiRequest, simulateRequest, toApiUrl } from './apiClient';
 import { getAuthToken } from './authService';
-import {
-  ADMIN_MCQ_TO_CURRICULUM_SUBJECT,
-  getApprovedMcqs,
-  getUploadedPastPapers,
-} from './adminService';
 
 /**
  * Study library service.
- * Curriculum, mistake notebook, and bookmarks are persisted on the backend per user.
- * Past papers and current affairs remain sample-backed until their backend stages land.
+ * Curriculum, past papers, mistake notebook, and bookmarks are persisted on the backend.
+ * Current affairs remain sample-backed until their backend stage lands.
  */
-
-export const SAMPLE_PAST_PAPERS = [
-  {
-    id: 'pp-pa-2024',
-    subject: 'Pakistan Affairs',
-    year: 2024,
-    paperCode: 'CE-05',
-    title: 'Pakistan Affairs — FPSC CSS Written Paper 2024',
-    questions: [
-      'Evaluate the constitutional significance of the 18th Amendment for provincial autonomy and fiscal federalism.',
-      'Analyze Pakistan’s water security challenges in light of climate change and limited reservoir capacity.',
-      'Discuss the economic and strategic dimensions of CPEC Phase II for regional connectivity.',
-    ],
-  },
-  {
-    id: 'pp-ca-2024',
-    subject: 'Current Affairs',
-    year: 2024,
-    paperCode: 'CE-04',
-    title: 'Current Affairs — FPSC CSS Written Paper 2024',
-    questions: [
-      'Assess the impact of global monetary tightening on developing economies’ debt sustainability.',
-      'Examine the role of the UNFCCC Loss and Damage Fund for climate-vulnerable states like Pakistan.',
-      'Discuss major power competition in the Indo-Pacific and its implications for South Asia.',
-    ],
-  },
-  {
-    id: 'pp-ep-2023',
-    subject: 'English Precis & Composition',
-    year: 2023,
-    paperCode: 'CE-02',
-    title: 'English Precis & Composition — FPSC CSS Paper 2023',
-    questions: [
-      'Write a precis of the given 360-word passage in about 120 words and suggest a suitable title.',
-      'Read the comprehension passage and answer the five analytical questions in your own words.',
-      'Correct five sentences involving subject-verb agreement, dangling modifiers, and prepositions.',
-    ],
-  },
-  {
-    id: 'pp-ir-2022',
-    subject: 'International Relations',
-    year: 2022,
-    paperCode: 'OP-I-01',
-    title: 'International Relations (Paper I) — FPSC CSS 2022',
-    questions: [
-      'Compare structural realism and neoliberal institutionalism in explaining multilateral cooperation.',
-      'Evaluate the concept of economic diplomacy in shaping a middle power’s foreign policy.',
-    ],
-  },
-];
 
 export const SAMPLE_CA_ARTICLES = [
   {
@@ -179,72 +124,39 @@ export const SAMPLE_CA_ARTICLES = [
   },
 ];
 
-function slugifySubject(subject) {
-  return String(subject)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '');
-}
-
-function toQuizQuestion(mcq) {
-  return {
-    id: `admin-${mcq.id}`,
-    prompt: mcq.prompt,
-    options: mcq.options,
-    correctIndex: mcq.correctIndex,
-    explanation: `Correct answer: ${mcq.options[mcq.correctIndex]}`,
-    source: 'admin',
-  };
-}
-
-export function mergeApprovedMcqsIntoCurriculum(baseCurriculum, approvedMcqs = getApprovedMcqs()) {
-  const cloned = baseCurriculum.map((subject) => ({
-    ...subject,
-    topics: [...subject.topics],
-  }));
-
-  const grouped = new Map();
-  for (const mcq of approvedMcqs) {
-    const adminSubject = mcq.subject;
-    if (!grouped.has(adminSubject)) grouped.set(adminSubject, []);
-    grouped.get(adminSubject).push(mcq);
-  }
-
-  for (const [adminSubject, mcqs] of grouped.entries()) {
-    const slug = slugifySubject(adminSubject);
-    const topic = {
-      id: `approved-topic-${slug}`,
-      title: 'Approved Practice MCQs',
-      lessons: [
-        {
-          id: `approved-lesson-${slug}`,
-          title: `Approved MCQs — ${adminSubject}`,
-          duration: `${mcqs.length} question${mcqs.length === 1 ? '' : 's'}`,
-          summary: `${mcqs.length} question${mcqs.length === 1 ? '' : 's'} approved by the admin team and published to students.`,
-          keyPoints: [
-            'These questions passed admin review before appearing here.',
-            'Newly approved MCQs are added to lesson quizzes and full tests automatically.',
-          ],
-          quiz: mcqs.map(toQuizQuestion),
-        },
-      ],
-    };
-
-    const targetId = ADMIN_MCQ_TO_CURRICULUM_SUBJECT[adminSubject];
-    const targetSubject = targetId ? cloned.find((subject) => subject.id === targetId) : null;
-    if (targetSubject) {
-      targetSubject.topics.push(topic);
-    } else {
-      cloned.push({
-        id: `admin-subject-${slug}`,
-        code: 'ADMIN',
-        title: adminSubject,
-        topics: [topic],
-      });
+export function extractApprovedMcqsFromCurriculum(subjects = []) {
+  const mcqs = [];
+  for (const subject of Array.isArray(subjects) ? subjects : []) {
+    const subjectTitle = subject?.title || '';
+    const topics = Array.isArray(subject?.topics) ? subject.topics : [];
+    for (const topic of topics) {
+      if (!String(topic?.id || '').startsWith('approved-topic-')) continue;
+      for (const lesson of Array.isArray(topic?.lessons) ? topic.lessons : []) {
+        for (const question of Array.isArray(lesson?.quiz) ? lesson.quiz : []) {
+          if (!question || typeof question.id !== 'string' || !question.id.startsWith('admin-')) {
+            continue;
+          }
+          const options = Array.isArray(question.options) ? question.options : [];
+          if (
+            options.length === 0 ||
+            !Number.isInteger(question.correctIndex) ||
+            question.correctIndex < 0 ||
+            question.correctIndex >= options.length
+          ) {
+            continue;
+          }
+          mcqs.push({
+            id: question.id.slice('admin-'.length),
+            subject: subjectTitle,
+            prompt: question.prompt,
+            options,
+            correctIndex: question.correctIndex,
+          });
+        }
+      }
     }
   }
-
-  return cloned;
+  return mcqs;
 }
 
 async function authorizedRequest(path, options = {}) {
@@ -255,24 +167,25 @@ async function authorizedRequest(path, options = {}) {
 export async function getCurriculum() {
   const response = await authorizedRequest('/api/curriculum');
   const subjects = Array.isArray(response?.subjects) ? response.subjects : [];
-  return { data: mergeApprovedMcqsIntoCurriculum(subjects, getApprovedMcqs()) };
+  return { data: subjects };
 }
 
-export async function getPastPapers({ subject = 'All', year = 'All', simulateError = false } = {}) {
-  const uploaded = getUploadedPastPapers().map((paper) => ({
+export async function getApprovedMcqsFromBackend() {
+  const { data } = await getCurriculum();
+  return extractApprovedMcqsFromCurriculum(data);
+}
+
+export async function getPastPapers({ subject = 'All', year = 'All' } = {}) {
+  const params = new URLSearchParams();
+  if (subject && subject !== 'All') params.set('subject', subject);
+  if (year && String(year) !== 'All') params.set('year', String(year));
+  const query = params.toString();
+  const response = await apiRequest(`/api/past-papers${query ? `?${query}` : ''}`);
+  const papers = (Array.isArray(response?.papers) ? response.papers : []).map((paper) => ({
     ...paper,
-    questions: Array.isArray(paper.questions) ? paper.questions : [],
-    source: 'upload',
+    pdfUrl: toApiUrl(paper.pdfUrl),
   }));
-  return simulateRequest(
-    () =>
-      [...uploaded, ...SAMPLE_PAST_PAPERS].filter((paper) => {
-        const matchSubj = subject === 'All' || paper.subject === subject;
-        const matchYear = year === 'All' || String(paper.year) === String(year);
-        return matchSubj && matchYear;
-      }),
-    { simulateError, errorMessage: 'Could not load past papers.' }
-  );
+  return { data: papers };
 }
 
 export async function getCurrentAffairsArticles({ simulateError = false } = {}) {

@@ -27,12 +27,6 @@ const STUDENT = {
 
 const PDF_TITLE = 'Pakistan Affairs Paper 2024';
 const PDF_FILE_NAME = 'e2e-upload.pdf';
-const OPTIONAL_IDS = [
-  'economics',
-  'physics',
-  'business-administration',
-  'history-pakistan-india',
-];
 
 const APPROVED = {
   subject: 'Current Affairs',
@@ -82,6 +76,12 @@ function assert(condition, message) {
   if (!condition) throw new Error(message);
 }
 
+function assertNoAnswerLeak(payload, label) {
+  const text = JSON.stringify(payload);
+  assert(!text.includes('"correctIndex"'), `${label} leaked correctIndex`);
+  assert(!text.includes('"mcqId"'), `${label} leaked mcqId`);
+}
+
 async function main() {
   if (!ADMIN.email || !ADMIN.password || !STUDENT.email || !STUDENT.password) {
     console.log(
@@ -118,6 +118,8 @@ async function main() {
   const passed = [];
   let failed = null;
   let currentStep = 'startup';
+  let createdCounts = null;
+  let rejectedCounts = null;
 
   const step = async (name, fn) => {
     currentStep = name;
@@ -179,24 +181,67 @@ async function main() {
     return page.getByText(prompt, { exact: true }).locator('xpath=..');
   }
 
-  async function startExam(buttonPattern) {
-    const startBtn = page.getByRole('button', { name: buttonPattern });
-    await startBtn.waitFor({ state: 'visible' });
-    await startBtn.click();
-    const prompt = page.locator('h2[class*="qPrompt"]');
-    await prompt.waitFor({ state: 'visible' });
-    return prompt;
+  async function readMcqCounts() {
+    return page.evaluate(() => {
+      const el = document.querySelector('[class*="queueSummary"]');
+      const match = (el?.textContent || '').match(/Pending (\d+) • Approved (\d+) • Rejected (\d+)/);
+      if (!match) throw new Error(`Could not read MCQ counts: ${el?.textContent || 'missing'}`);
+      return { pending: Number(match[1]), approved: Number(match[2]), rejected: Number(match[3]) };
+    });
   }
 
-  async function filterPalette(sectionId, expectedFirstNumber) {
-    await page.locator('select[aria-label="Filter palette by section"]').selectOption(sectionId);
-    await page.waitForFunction(
-      (expected) => {
-        const btn = document.querySelector('button[aria-label^="Question "]');
-        return btn && btn.getAttribute('aria-label').startsWith(`Question ${expected}`);
-      },
-      expectedFirstNumber
+  async function waitForMcqCounts(expected) {
+    await page.waitForFunction((exp) => {
+      const el = document.querySelector('[class*="queueSummary"]');
+      const text = el?.textContent || '';
+      return (
+        text.includes(`Pending ${exp.pending} • Approved ${exp.approved} • Rejected ${exp.rejected}`)
+      );
+    }, expected);
+  }
+
+  async function startServerExam(buttonPattern) {
+    const startBtn = page.getByRole('button', { name: buttonPattern });
+    await startBtn.waitFor({ state: 'visible' });
+    const responsePromise = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/tests/attempts') &&
+        response.request().method() === 'POST'
     );
+    await startBtn.click();
+    const response = await responsePromise;
+    const status = response.status();
+    const payload = await response.json();
+    if (status === 200) {
+      const prompt = page.locator('h2[class*="qPrompt"]');
+      await prompt.waitFor({ state: 'visible' });
+      return { started: true, status, payload, prompt };
+    }
+    assert.equal(
+      status,
+      409,
+      `Unexpected exam start status ${status}: ${JSON.stringify(payload)}`
+    );
+    assert.equal(payload?.error?.code, 'INSUFFICIENT_APPROVED_QUESTIONS');
+    await page.getByRole('heading', { name: /Approved Questions Needed/i }).waitFor();
+    return { started: false, status, payload, prompt: null };
+  }
+
+  async function backToTests() {
+    await page.getByRole('button', { name: 'Back to Tests' }).click();
+    await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+  }
+
+  async function unlockAll() {
+    const unlock = page.getByRole('button', { name: 'Unlock All' });
+    if (!(await unlock.count())) return;
+    const responsePromise = page.waitForResponse(
+      (response) =>
+        response.url().endsWith('/api/tests/dev-override') &&
+        response.request().method() === 'PUT'
+    );
+    await unlock.click();
+    await responsePromise;
   }
 
   try {
@@ -263,7 +308,7 @@ async function main() {
       await dropzone.getByText('dragged-paper.pdf').waitFor({ state: 'detached' });
     });
 
-    await step('Uploads PDF with progress, stores bytes in IndexedDB and metadata in localStorage', async () => {
+    await step('Uploads PDF with progress and stores metadata + bytes on the backend server', async () => {
       await page.locator('#pdf-file').setInputFiles(pdfPath);
       await page.locator('[data-testid="pdf-dropzone"]').getByText(PDF_FILE_NAME).waitFor();
       await page.getByLabel('Paper title').fill(PDF_TITLE);
@@ -300,44 +345,44 @@ async function main() {
 
       await page.getByText(/e2e-upload\.pdf • Pakistan Affairs • 2024/).waitFor();
 
-      const stored = await page.evaluate(async () => {
-        const meta = JSON.parse(localStorage.getItem('css_rehbar_admin_pdfs_v1') || '[]');
-        const db = await new Promise((resolve, reject) => {
-          const request = indexedDB.open('css_rehbar_files');
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        const record = await new Promise((resolve, reject) => {
-          const tx = db.transaction('pdfs', 'readonly');
-          const request = tx.objectStore('pdfs').get(meta[0]?.id);
-          request.onsuccess = () => resolve(request.result);
-          request.onerror = () => reject(request.error);
-        });
-        db.close();
+      const stored = await page.evaluate(async (expectedTitle) => {
+        const admin = await import('/src/services/adminService.js');
+        const { toApiUrl } = await import('/src/services/apiClient.js');
+        const res = await admin.getAdminData();
+        const meta = res.data.pdfs.find((paper) => paper.title === expectedTitle) || null;
+        let file = null;
+        if (meta?.pdfUrl) {
+          const response = await fetch(toApiUrl(meta.pdfUrl));
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          file = {
+            status: response.status,
+            size: bytes.length,
+            head: String.fromCharCode(...bytes.slice(0, 5)),
+            contentType: response.headers.get('content-type'),
+          };
+        }
         return {
           meta,
-          record: record
-            ? {
-                name: record.name,
-                type: record.type,
-                size: record.size,
-                byteLength: record.data ? record.data.byteLength : 0,
-                firstBytes: record.data
-                  ? Array.from(new Uint8Array(record.data).slice(0, 5))
-                  : [],
-              }
-            : null,
+          file,
+          localMeta: localStorage.getItem('css_rehbar_admin_pdfs_v1'),
+          indexedDbAvailable: typeof indexedDB !== 'undefined',
         };
-      });
-      assert(stored.meta.length === 1, 'Expected one PDF metadata record');
-      assert(stored.meta[0].subject === 'Pakistan Affairs', 'Metadata subject mismatch');
-      assert(stored.meta[0].year === 2024, 'Metadata year mismatch');
-      assert(stored.record, 'IndexedDB record missing');
-      assert(stored.record.byteLength === pdfBytes.length, 'IndexedDB byte length mismatch');
-      assert(stored.record.size === pdfBytes.length, 'IndexedDB size mismatch');
-      const head = Buffer.from(stored.record.firstBytes).toString('latin1');
-      assert(head === '%PDF-', `Stored bytes do not start with %PDF-: ${head}`);
-      assert(stored.record.type === 'application/pdf', 'Stored MIME type mismatch');
+      }, PDF_TITLE);
+      assert(stored.meta, 'Uploaded PDF metadata missing from /api/admin/content');
+      assert(stored.meta.fileName === PDF_FILE_NAME, 'Metadata fileName mismatch');
+      assert(stored.meta.subject === 'Pakistan Affairs', 'Metadata subject mismatch');
+      assert(stored.meta.year === 2024, 'Metadata year mismatch');
+      assert(stored.meta.fileSize === pdfBytes.length, 'Metadata fileSize mismatch');
+      assert(stored.meta.source === 'upload', 'Metadata source mismatch');
+      assert(stored.file, 'Uploaded PDF bytes not reachable from backend pdfUrl');
+      assert(stored.file.status === 200, `PDF file HTTP status: ${stored.file.status}`);
+      assert(stored.file.size === pdfBytes.length, 'Stored PDF byte length mismatch');
+      assert(stored.file.head === '%PDF-', `Stored bytes do not start with %PDF-: ${stored.file.head}`);
+      assert(
+        String(stored.file.contentType || '').includes('application/pdf'),
+        `Stored PDF content-type mismatch: ${stored.file.contentType}`
+      );
+      assert(stored.localMeta === null, 'Uploaded PDF metadata leaked into localStorage');
     });
 
     await step('Uploaded paper survives refresh and appears in Past Papers under subject/year', async () => {
@@ -367,18 +412,24 @@ async function main() {
       await paperTitle.waitFor({ state: 'visible' });
     });
 
-    await step('Opens uploaded paper in viewer with a blob URL backed by stored PDF bytes', async () => {
+    await step('Opens uploaded paper in viewer with a backend PDF URL', async () => {
       const paperTitle = page.locator('h3').filter({ hasText: new RegExp(`^${PDF_TITLE}$`) });
       await paperTitle.locator('..').getByRole('button', { name: /Open PDF Viewer/i }).click();
       const iframe = page.locator(`iframe[title="${PDF_TITLE} PDF"]`);
       await iframe.waitFor({ state: 'visible' });
       const src = await iframe.getAttribute('src');
-      assert(src && src.startsWith('blob:'), `Viewer src is not a blob URL: ${src}`);
+      assert(
+        src && /\/api\/past-papers\/[^/]+\/file$/.test(src),
+        `Viewer src is not the backend PDF endpoint: ${src}`
+      );
 
-      await page.getByText('PDF Viewer • Uploaded Paper').waitFor();
+      await page.getByText('PDF Viewer • Past Paper').waitFor();
       const download = page.getByRole('link', { name: /Download PDF/i });
       const href = await download.getAttribute('href');
-      assert(href && href.startsWith('blob:'), `Download href is not a blob URL: ${href}`);
+      assert(
+        href && /\/api\/past-papers\/[^/]+\/file\?download=1$/.test(href),
+        `Download href is not the backend download endpoint: ${href}`
+      );
       const downloadName = await download.getAttribute('download');
       assert(downloadName === PDF_FILE_NAME, `Download name mismatch: ${downloadName}`);
 
@@ -387,21 +438,32 @@ async function main() {
         const bytes = new Uint8Array(await response.arrayBuffer());
         return { size: bytes.length, head: String.fromCharCode(...bytes.slice(0, 5)) };
       }, src);
-      assert(fetched.size === pdfBytes.length, 'Viewer blob size mismatch');
-      assert(fetched.head === '%PDF-', 'Viewer blob is not a PDF');
+      assert(fetched.size === pdfBytes.length, 'Viewer PDF size mismatch');
+      assert(fetched.head === '%PDF-', 'Viewer payload is not a PDF');
     });
 
     await step('Admin creates two pending MCQs and rejects one', async () => {
       await page.goto(`${base}admin`);
       await page.getByRole('heading', { name: 'Admin Content Console' }).waitFor();
+      const before = await readMcqCounts();
       await createMcq(APPROVED);
       await createMcq(REJECTED);
-      await page.getByText('Pending 5 • Approved 0 • Rejected 0').waitFor();
+      createdCounts = {
+        pending: before.pending + 2,
+        approved: before.approved,
+        rejected: before.rejected,
+      };
+      await waitForMcqCounts(createdCounts);
 
       const rejectedItem = mcqItemFor(REJECTED.prompt);
       await rejectedItem.getByRole('button', { name: 'Reject', exact: true }).click();
       await rejectedItem.getByText('Rejected — hidden from students.').waitFor();
-      await page.getByText('Pending 4 • Approved 0 • Rejected 1').waitFor();
+      rejectedCounts = {
+        pending: createdCounts.pending - 1,
+        approved: createdCounts.approved,
+        rejected: createdCounts.rejected + 1,
+      };
+      await waitForMcqCounts(rejectedCounts);
     });
 
     await step('Student login is blocked from /admin and sees no admin actions', async () => {
@@ -447,22 +509,27 @@ async function main() {
 
       await page.goto(`${base}tests`);
       await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
-      await page.getByRole('button', { name: 'Unlock All' }).click();
-      const prompt = await startExam(/Start 200-MCQ MPT/i);
-      await filterPalette('general-knowledge', 111);
-      await page.locator('button[aria-label^="Question "]').first().click();
-      await page.getByText('Question 111 of 200').waitFor();
-      const q111 = (await prompt.textContent()) || '';
-      assert(!q111.includes('E2E APPROVED'), 'Pending MCQ1 appeared in MPT');
-      assert(!q111.includes('E2E REJECTED'), 'Pending MCQ2 appeared in MPT');
-
-      await page.locator('button[aria-label^="Question "]').nth(1).click();
-      await page.getByText('Question 112 of 200').waitFor();
-      const q112 = (await prompt.textContent()) || '';
-      assert(!q112.includes('E2E APPROVED'), 'Pending MCQ1 appeared at MPT Q112');
-      assert(!q112.includes('E2E REJECTED'), 'Pending MCQ2 appeared at MPT Q112');
-      await page.getByRole('button', { name: 'Exit' }).click();
-      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      await unlockAll();
+      const started = await startServerExam(/Start 200-MCQ MPT/i);
+      const pageText = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+      assert(!pageText.includes(APPROVED.prompt), 'Pending approved-candidate MCQ leaked into MPT');
+      assert(!pageText.includes(REJECTED.prompt), 'Pending rejected-candidate MCQ leaked into MPT');
+      if (started.started) {
+        assert.equal(started.payload.attempt.questions.length, 200);
+        assertNoAnswerLeak(started.payload, 'MPT pending-check response');
+        assert(
+          !JSON.stringify(started.payload).includes('E2E APPROVED'),
+          'Pending MCQ appeared in MPT payload'
+        );
+        await page.getByRole('button', { name: 'Exit' }).click();
+        await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      } else {
+        assert(
+          pageText.includes('Questions are never repeated to fill a paper'),
+          'Shortage message missing from MPT error view'
+        );
+        await backToTests();
+      }
     });
 
     await step('Student selects optional subjects totaling 600 marks and sees no pending MCQ in Grand Test', async () => {
@@ -485,17 +552,27 @@ async function main() {
 
       await page.goto(`${base}tests`);
       await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
-      const unlock = page.getByRole('button', { name: 'Unlock All' });
-      if (await unlock.count()) await unlock.click();
-      const prompt = await startExam(/Start Grand Test|Resume Autosaved Grand Test/i);
-      await filterPalette('current-affairs', 31);
-      await page.locator('button[aria-label^="Question "]').first().click();
-      await page.getByText('Question 31 of 100').waitFor();
-      const grandPrompt = (await prompt.textContent()) || '';
-      assert(!grandPrompt.includes('E2E APPROVED'), 'Pending MCQ1 appeared in Grand Test');
-      assert(!grandPrompt.includes('E2E REJECTED'), 'Pending MCQ2 appeared in Grand Test');
-      await page.getByRole('button', { name: 'Exit' }).click();
-      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      await unlockAll();
+      const started = await startServerExam(/Start Grand Test/i);
+      const pageText = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+      assert(!pageText.includes(APPROVED.prompt), 'Pending approved-candidate MCQ leaked into Grand Test');
+      assert(!pageText.includes(REJECTED.prompt), 'Pending rejected-candidate MCQ leaked into Grand Test');
+      if (started.started) {
+        assert.equal(started.payload.attempt.questions.length, 100);
+        assertNoAnswerLeak(started.payload, 'Grand Test pending-check response');
+        assert(
+          !JSON.stringify(started.payload).includes('E2E APPROVED'),
+          'Pending MCQ appeared in Grand Test payload'
+        );
+        await page.getByRole('button', { name: 'Exit' }).click();
+        await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      } else {
+        assert(
+          pageText.includes('Questions are never repeated to fill a paper'),
+          'Shortage message missing from Grand Test error view'
+        );
+        await backToTests();
+      }
     });
 
     await step('Admin approves the first MCQ; approved is live and rejected stays hidden', async () => {
@@ -506,7 +583,11 @@ async function main() {
       const approvedItem = mcqItemFor(APPROVED.prompt);
       await approvedItem.getByRole('button', { name: 'Approve', exact: true }).click();
       await approvedItem.getByText('Approved — live for students in quizzes and tests.').waitFor();
-      await page.getByText('Pending 3 • Approved 1 • Rejected 1').waitFor();
+      await waitForMcqCounts({
+        pending: rejectedCounts.pending - 1,
+        approved: rejectedCounts.approved + 1,
+        rejected: rejectedCounts.rejected,
+      });
 
       await logout();
       await login(STUDENT);
@@ -536,81 +617,79 @@ async function main() {
       );
     });
 
-    await step('Approved MCQ appears in MPT and Grand Test; rejected does not', async () => {
+    await step('Server-built MPT and Grand Test hide rejected MCQs and answers', async () => {
       await page.goto(`${base}tests`);
       await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
-      const unlock = page.getByRole('button', { name: 'Unlock All' });
-      if (await unlock.count()) await unlock.click();
+      await unlockAll();
 
-      const mptPrompt = await startExam(/Start 200-MCQ MPT|Resume Autosaved MPT/i);
-      await filterPalette('general-knowledge', 111);
-      await page.locator('button[aria-label^="Question "]').first().click();
-      await page.getByText('Question 111 of 200').waitFor();
-      const mptQ111 = ((await mptPrompt.textContent()) || '').trim();
-      assert(mptQ111 === APPROVED.prompt, `Approved MCQ missing from MPT: ${mptQ111}`);
+      const mpt = await startServerExam(/Start 200-MCQ MPT|Resume MPT/i);
+      if (mpt.started) {
+        assert.equal(mpt.payload.attempt.questions.length, 200);
+        assertNoAnswerLeak(mpt.payload, 'MPT response');
+        const mptPayloadText = JSON.stringify(mpt.payload);
+        assert(!mptPayloadText.includes('E2E REJECTED'), 'Rejected MCQ appeared in MPT');
+        assert(
+          !mptPayloadText.includes('"correctIndex"'),
+          'Correct answer leaked in active MPT'
+        );
+        await page.getByRole('button', { name: 'Exit' }).click();
+        await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      } else {
+        await backToTests();
+      }
 
-      await page.locator('button[aria-label^="Question "]').nth(1).click();
-      await page.getByText('Question 112 of 200').waitFor();
-      const mptQ112 = ((await mptPrompt.textContent()) || '').trim();
-      assert(!mptQ112.includes(REJECTED.prompt), 'Rejected MCQ appeared in MPT');
-      await page.getByRole('button', { name: 'Exit' }).click();
-      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
-
-      const unlock2 = page.getByRole('button', { name: 'Unlock All' });
-      if (await unlock2.count()) await unlock2.click();
-      const grandPrompt = await startExam(/Start Grand Test|Resume Autosaved Grand Test/i);
-      await filterPalette('current-affairs', 31);
-      await page.locator('button[aria-label^="Question "]').first().click();
-      await page.getByText('Question 31 of 100').waitFor();
-      const grandQ31 = ((await grandPrompt.textContent()) || '').trim();
-      assert(grandQ31 === APPROVED.prompt, `Approved MCQ missing from Grand Test: ${grandQ31}`);
-
-      await filterPalette('pakistan-affairs', 41);
-      await page.locator('button[aria-label^="Question "]').first().click();
-      await page.getByText('Question 41 of 100').waitFor();
-      const grandQ41 = ((await grandPrompt.textContent()) || '').trim();
-      assert(!grandQ41.includes(REJECTED.prompt), 'Rejected MCQ appeared in Grand Test');
-      await page.getByRole('button', { name: 'Exit' }).click();
-      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      await unlockAll();
+      const grand = await startServerExam(/Start Grand Test|Resume Grand Test/i);
+      if (grand.started) {
+        assert.equal(grand.payload.attempt.questions.length, 100);
+        assertNoAnswerLeak(grand.payload, 'Grand Test response');
+        const grandPayloadText = JSON.stringify(grand.payload);
+        assert(!grandPayloadText.includes('E2E REJECTED'), 'Rejected MCQ appeared in Grand Test');
+        await page.getByRole('button', { name: 'Exit' }).click();
+        await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      } else {
+        await backToTests();
+      }
     });
 
-    await step('Browser-side scan: approved question is in quizzes/MPT/Grand; rejected is in none', async () => {
-      const scan = await page.evaluate(async (optionalIds) => {
+    await step('Server test contract and curriculum exclude rejected MCQs', async () => {
+      const scan = await page.evaluate(async () => {
         const library = await import('/src/services/studyLibraryService.js');
         const testService = await import('/src/services/testService.js');
-        const grandService = await import('/src/services/grandTestService.js');
         const curriculum = await library.getCurriculum();
+        const overview = await testService.getTestsOverview();
         const curriculumPrompts = curriculum.data.flatMap((subject) =>
           subject.topics.flatMap((topic) =>
             topic.lessons.flatMap((lesson) => lesson.quiz.map((q) => q.prompt))
           )
         );
-        const mpt = testService.buildSampleMptQuestions();
-        const grandExam = grandService.buildGrandTestExam({
-          selectedOptionalIds: optionalIds,
-          weakSubjectIds: [],
-        });
         return {
           curriculumPrompts,
-          mptPrompts: mpt.map((q) => q.prompt),
-          grandPrompts: grandExam.questions.map((q) => q.prompt),
-          mptTotal: mpt.length,
-          grandTotal: grandExam.questions.length,
+          mptTotal: overview.data.config.mpt.totalQuestions,
+          grandTotal: overview.data.config.grand.totalQuestions,
+          mptPassMark: overview.data.config.mpt.passMark,
+          negativeMarking: overview.data.config.mpt.negativeMarking,
+          mockTestUnlockDays: overview.data.unlock.mockTestUnlockDays,
+          grandTestUnlockDays: overview.data.unlock.grandTestUnlockDays,
         };
-      }, OPTIONAL_IDS);
+      });
       assert(scan.mptTotal === 200, `MPT total changed: ${scan.mptTotal}`);
       assert(scan.grandTotal === 100, `Grand total changed: ${scan.grandTotal}`);
-      for (const [name, prompts] of [
-        ['curriculum', scan.curriculumPrompts],
-        ['MPT', scan.mptPrompts],
-        ['Grand Test', scan.grandPrompts],
-      ]) {
-        assert(prompts.includes(APPROVED.prompt), `Approved prompt missing in ${name}`);
-        assert(
-          !prompts.some((p) => p.includes('E2E REJECTED')),
-          `Rejected prompt present in ${name}`
-        );
-      }
+      assert(scan.mptPassMark === 66, `MPT pass mark changed: ${scan.mptPassMark}`);
+      assert(scan.negativeMarking === 0, `MPT negative marking changed: ${scan.negativeMarking}`);
+      assert(scan.mockTestUnlockDays === 7, `Mock unlock days changed: ${scan.mockTestUnlockDays}`);
+      assert(
+        scan.grandTestUnlockDays === 90,
+        `Grand unlock days changed: ${scan.grandTestUnlockDays}`
+      );
+      assert(
+        scan.curriculumPrompts.includes(APPROVED.prompt),
+        'Approved prompt missing in curriculum'
+      );
+      assert(
+        !scan.curriculumPrompts.some((prompt) => prompt.includes('E2E REJECTED')),
+        'Rejected prompt present in curriculum'
+      );
     });
 
     await step('Guest is redirected away from /admin', async () => {

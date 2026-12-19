@@ -39,6 +39,12 @@ function stripAnsi(text) {
   return String(text || '').replace(ANSI_RE, '');
 }
 
+function timerToSeconds(text) {
+  const match = String(text || '').match(/(\d{2}):(\d{2}):(\d{2})/);
+  if (!match) return -1;
+  return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
+}
+
 function setEnv(env, key, value) {
   for (const existing of Object.keys(env)) {
     if (existing.toLowerCase() === key.toLowerCase()) delete env[existing];
@@ -153,6 +159,18 @@ function makePythonEnv(java) {
   setEnv(env, 'FIREBASE_SERVICE_ACCOUNT_JSON', '');
   setEnv(env, 'CORS_ORIGINS', `http://127.0.0.1:${VITE_PORT},http://localhost:${VITE_PORT}`);
   setEnv(env, 'RATE_LIMIT_ENABLED', 'false');
+  setEnv(env, 'STORAGE_BACKEND', 'mongodb');
+  setEnv(env, 'APP_MODE', 'personal');
+  setEnv(
+    env,
+    'ALLOWED_EMAILS',
+    [
+      'student.a@e2e.css-rehbar.test',
+      'student.b@e2e.css-rehbar.test',
+      'unverified@e2e.css-rehbar.test',
+      'admin@e2e.css-rehbar.test',
+    ].join(',')
+  );
   setEnv(env, 'PYTHONUNBUFFERED', '1');
   if (java.javaHome) setEnv(env, 'JAVA_HOME', java.javaHome);
   if (java.binDir) {
@@ -375,6 +393,32 @@ async function main() {
         }
       }
       return { status: response.status, json };
+    }
+
+    async function waitForCondition(
+      check,
+      { timeoutMs = 15000, intervalMs = 200, label = 'condition' } = {}
+    ) {
+      const started = Date.now();
+      let lastError = null;
+      while (Date.now() - started < timeoutMs) {
+        try {
+          const value = await check();
+          if (value) return value;
+        } catch (error) {
+          lastError = error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, intervalMs));
+      }
+      throw new Error(
+        `Timed out waiting for ${label}${lastError ? `: ${lastError.message}` : ''}`
+      );
+    }
+
+    function assertNoAnswerLeak(payload, label) {
+      const text = JSON.stringify(payload);
+      assert(!text.includes('"correctIndex"'), `${label} leaked correctIndex`);
+      assert(!text.includes('"mcqId"'), `${label} leaked mcqId`);
     }
 
     async function runTest(name, fn) {
@@ -758,6 +802,556 @@ async function main() {
       const adminPing = await api('/api/admin/ping', { token });
       assert.equal(adminPing.status, 200);
       assert.equal(adminPing.json?.role, 'admin');
+    });
+
+    await runTest('server locks, personal dev override and clear shortage message', async () => {
+      const { page } = await openContext('studentB');
+      await login(page, users.studentB);
+      await page.goto(`${baseUrl}tests`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      const tokenB = await getToken(page);
+
+      const overviewBefore = await api('/api/tests/overview', { token: tokenB });
+      assert.equal(overviewBefore.status, 200);
+      const eligibility = overviewBefore.json.eligibility;
+      assert.equal(eligibility.daysSinceJoined, 0);
+      assert.equal(eligibility.mockTestUnlocked, false);
+      assert.equal(eligibility.mockLockReason, 'signup');
+      assert.equal(eligibility.grandTestUnlocked, false);
+      assert.equal(eligibility.grandLockReason, 'signup');
+      assert.equal(eligibility.devOverrideEnabled, true);
+      assert.equal(eligibility.devOverride, 'auto');
+      assert.equal(overviewBefore.json.config.mpt.totalQuestions, 200);
+      assert.equal(overviewBefore.json.config.mpt.durationMinutes, 200);
+      assert.equal(overviewBefore.json.config.mpt.passMark, 66);
+      assert.equal(overviewBefore.json.config.mpt.negativeMarking, 0);
+      assert.deepEqual(
+        overviewBefore.json.config.mpt.sections.map((s) => [s.id, s.count]),
+        [
+          ['general-abilities', 60],
+          ['english', 50],
+          ['general-knowledge', 50],
+          ['islamic-studies', 20],
+          ['urdu', 20],
+        ]
+      );
+      await page
+        .getByText(/weekly mock tests unlock 7 days after signup/i)
+        .first()
+        .waitFor();
+      await page.getByText(/Locked until .*unlocks after 90 days/i).waitFor();
+
+      const lockedAttempt = await api('/api/tests/attempts', {
+        method: 'POST',
+        token: tokenB,
+        body: { examType: 'mpt' },
+      });
+      assert.equal(lockedAttempt.status, 403);
+      assert.equal(lockedAttempt.json?.error?.code, 'EXAM_LOCKED');
+
+      const overrideResponse = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/tests/dev-override') &&
+          response.request().method() === 'PUT'
+      );
+      await page.getByRole('button', { name: 'Unlock All' }).click();
+      assert.equal((await overrideResponse).status(), 200);
+      await page.getByRole('button', { name: /Start 200-MCQ MPT/i }).waitFor();
+      const overviewUnlocked = await api('/api/tests/overview', { token: tokenB });
+      assert.equal(overviewUnlocked.json.eligibility.devOverride, 'force-unlocked');
+      assert.equal(overviewUnlocked.json.eligibility.mockTestUnlocked, true);
+      assert.equal(overviewUnlocked.json.eligibility.grandTestUnlocked, true);
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      await page.getByRole('button', { name: /Start 200-MCQ MPT/i }).waitFor();
+
+      const shortageResponse = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/tests/attempts') &&
+          response.request().method() === 'POST'
+      );
+      await page.getByRole('button', { name: /Start 200-MCQ MPT/i }).click();
+      const shortage = await shortageResponse;
+      assert.equal(shortage.status(), 409);
+      const shortageBody = await shortage.json();
+      assert.equal(shortageBody?.error?.code, 'INSUFFICIENT_APPROVED_QUESTIONS');
+      assert.ok(shortageBody?.error?.message.includes('never repeated'));
+      assert.equal(shortageBody?.error?.details?.shortages.length, 5);
+      const gaShortage = shortageBody.error.details.shortages.find(
+        (item) => item.sectionId === 'general-abilities'
+      );
+      assert.deepEqual(gaShortage, {
+        sectionId: 'general-abilities',
+        sectionName: 'General Abilities',
+        required: 60,
+        available: 0,
+      });
+
+      await page.getByText('Could not start MPT', { exact: true }).waitFor();
+      await page.getByText('Approved Questions Needed').waitFor();
+      await page.getByText(/Questions are never repeated to fill a paper/i).first().waitFor();
+      const shortageText = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+      assert(
+        shortageText.includes('General Abilities: 0 approved available, 60 required.'),
+        'Clear per-section shortage detail missing'
+      );
+
+      await page.getByRole('button', { name: 'Back to Tests' }).click();
+      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      const autoResponse = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/tests/dev-override') &&
+          response.request().method() === 'PUT'
+      );
+      await page.getByRole('button', { name: /Auto \(Day 0\)/ }).click();
+      assert.equal((await autoResponse).status(), 200);
+      await page
+        .getByText(/weekly mock tests unlock 7 days after signup/i)
+        .first()
+        .waitFor();
+      const overviewAuto = await api('/api/tests/overview', { token: tokenB });
+      assert.equal(overviewAuto.json.eligibility.devOverride, 'auto');
+      assert.equal(overviewAuto.json.eligibility.mockTestUnlocked, false);
+    });
+
+    const seeded = runPythonStep(
+      pyEnv,
+      ['-m', 'scripts.e2e_test_db', 'seed-tests'],
+      'seed approved test MCQs'
+    );
+    assert.equal(seeded.database, E2E_DB);
+    assert.equal(seeded.inserted, 360);
+    console.log('Approved test MCQs seeded: 360 across 12 subjects.');
+
+    await runTest('MPT is server-built, autosaved, resumable and scored on submit', async () => {
+      const { page } = await openContext('studentA');
+      await login(page, users.studentA);
+      await page.goto(`${baseUrl}tests`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      const tokenA = await getToken(page);
+
+      const overrideResponse = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/tests/dev-override') &&
+          response.request().method() === 'PUT'
+      );
+      await page.getByRole('button', { name: 'Unlock All' }).click();
+      assert.equal((await overrideResponse).status(), 200);
+      await page.getByRole('button', { name: /Start 200-MCQ MPT/i }).waitFor();
+
+      const overview = await api('/api/tests/overview', { token: tokenA });
+      assert.equal(overview.status, 200);
+      assert.equal(overview.json.config.mpt.passMark, 66);
+      assert.equal(overview.json.config.mpt.negativeMarking, 0);
+      assert.equal(overview.json.config.grand.totalQuestions, 100);
+      assert.equal(overview.json.config.grand.passMark, 40);
+      assert.equal(overview.json.eligibility.devOverride, 'force-unlocked');
+
+      const startResponsePromise = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/tests/attempts') &&
+          response.request().method() === 'POST'
+      );
+      await page.getByRole('button', { name: /Start 200-MCQ MPT/i }).click();
+      const startResponse = await startResponsePromise;
+      assert.equal(startResponse.status(), 200);
+      const startPayload = await startResponse.json();
+      assert.equal(startPayload.resumed, false);
+      const attempt = startPayload.attempt;
+      assert.equal(attempt.status, 'in_progress');
+      assert.equal(attempt.examType, 'mpt');
+      assert.equal(attempt.questions.length, 200);
+      assert.equal(attempt.rules.passMark, 66);
+      assert.equal(attempt.rules.negativeMarking, 0);
+      assert.equal(attempt.rules.totalQuestions, 200);
+      assert.equal(attempt.rules.durationMinutes, 200);
+      assert.equal(
+        Date.parse(attempt.expiresAt) - Date.parse(attempt.startedAt),
+        200 * 60 * 1000
+      );
+      assertNoAnswerLeak(startPayload, 'MPT start response');
+      const sectionCounts = {};
+      for (const question of attempt.questions) {
+        sectionCounts[question.sectionId] = (sectionCounts[question.sectionId] || 0) + 1;
+      }
+      assert.deepEqual(sectionCounts, {
+        'general-abilities': 60,
+        english: 50,
+        'general-knowledge': 50,
+        'islamic-studies': 20,
+        urdu: 20,
+      });
+      assert.equal(new Set(attempt.questions.map((q) => q.prompt)).size, 200);
+      assert.equal(new Set(attempt.questions.map((q) => q.id)).size, 200);
+
+      await page.getByText('Question 1 of 200').waitFor();
+      const timerText = await page.locator('[class*="timerPill"]').textContent();
+      const initialTimer = timerToSeconds(timerText);
+      assert(initialTimer > 0 && initialTimer <= 200 * 60, `Unexpected timer: ${timerText}`);
+
+      const radios = page
+        .getByRole('radiogroup', { name: 'Answer choices' })
+        .getByRole('radio');
+      await radios.nth(0).click();
+      await page.getByRole('button', { name: 'Flag', exact: true }).click();
+      await page.getByRole('button', { name: 'Flagged', exact: true }).waitFor();
+      await page.getByRole('button', { name: 'Next', exact: true }).click();
+      await page.getByText('Question 2 of 200').waitFor();
+      await radios.nth(1).click();
+
+      await waitForCondition(
+        async () => {
+          const saved = await api(`/api/tests/attempts/${encodeURIComponent(attempt.id)}`, {
+            token: tokenA,
+          });
+          if (saved.status !== 200) return false;
+          const active = saved.json?.attempt || {};
+          return (
+            Object.keys(active.answers || {}).length === 2 &&
+            active.currentIndex === 1 &&
+            Array.isArray(active.flaggedIds) &&
+            active.flaggedIds.includes(attempt.questions[0].id)
+          );
+        },
+        { label: 'server-side autosave' }
+      );
+      const savedAttempt = await api(`/api/tests/attempts/${encodeURIComponent(attempt.id)}`, {
+        token: tokenA,
+      });
+      assertNoAnswerLeak(savedAttempt.json, 'autosaved attempt');
+      assert.deepEqual(savedAttempt.json.attempt.answers, {
+        [attempt.questions[0].id]: 0,
+        [attempt.questions[1].id]: 1,
+      });
+      assert.deepEqual(savedAttempt.json.attempt.flaggedIds, [attempt.questions[0].id]);
+      assert.equal(savedAttempt.json.attempt.currentIndex, 1);
+      await page.getByText(/Saved .*\(server\)/).waitFor();
+
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      await page.getByRole('button', { name: /Resume MPT \(2 answered\)/ }).waitFor();
+
+      const resumeResponsePromise = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/tests/attempts') &&
+          response.request().method() === 'POST'
+      );
+      await page.getByRole('button', { name: /Resume MPT \(2 answered\)/ }).click();
+      const resumeResponse = await resumeResponsePromise;
+      assert.equal(resumeResponse.status(), 200);
+      const resumePayload = await resumeResponse.json();
+      assert.equal(resumePayload.resumed, true);
+      assert.equal(resumePayload.attempt.id, attempt.id);
+      assert.equal(resumePayload.attempt.currentIndex, 1);
+      assert.equal(Object.keys(resumePayload.attempt.answers).length, 2);
+      assert.deepEqual(resumePayload.attempt.flaggedIds, [attempt.questions[0].id]);
+      assertNoAnswerLeak(resumePayload, 'resumed attempt');
+
+      await page.getByText('Resumed', { exact: true }).waitFor();
+      await page.getByText('Question 2 of 200').waitFor();
+      assert.equal(await radios.nth(1).getAttribute('aria-checked'), 'true');
+      await page.getByRole('button', { name: 'Previous', exact: true }).click();
+      await page.getByText('Question 1 of 200').waitFor();
+      assert.equal(await radios.nth(0).getAttribute('aria-checked'), 'true');
+      await page.getByRole('button', { name: 'Flagged', exact: true }).waitFor();
+
+      const submitResponsePromise = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/api/tests/attempts/${attempt.id}/submit`) &&
+          response.request().method() === 'POST'
+      );
+      await page.getByRole('button', { name: /Submit \(2\/200\)/ }).click();
+      const submitResponse = await submitResponsePromise;
+      assert.equal(submitResponse.status(), 200);
+      const submitPayload = await submitResponse.json();
+      assertNoAnswerLeak(submitPayload, 'submit response');
+      const submitted = submitPayload.attempt;
+      assert.equal(submitted.id, attempt.id);
+      assert.equal(submitted.status, 'submitted');
+      assert.equal(submitted.autoSubmitted, false);
+      assert.equal(submitted.totalQuestions, 200);
+      assert.equal('questions' in submitted, false);
+      const result = submitted.result;
+      assert.equal(result.totalAttempted, 2);
+      assert.equal(result.totalCorrect, 1);
+      assert.equal(result.totalWrong, 1);
+      assert.equal(result.totalScore, 1);
+      assert.equal(result.totalPossible, 200);
+      assert.equal(result.passMark, 66);
+      assert.equal(result.passed, false);
+      assert.equal(result.sections.length, 5);
+      assert.equal(result.weakAreas.length, 5);
+      const ga = result.sections.find((section) => section.id === 'general-abilities');
+      assert.deepEqual(
+        {
+          attempted: ga.attempted,
+          correct: ga.correct,
+          wrong: ga.wrong,
+          score: ga.score,
+          percent: ga.percent,
+          total: ga.total,
+        },
+        { attempted: 2, correct: 1, wrong: 1, score: 1, percent: 2, total: 60 }
+      );
+
+      await page.getByRole('heading', { name: /Score: 1 \/ 200/ }).waitFor();
+      await page.getByText(/Pass mark: 66/).waitFor();
+      await page.getByRole('heading', { name: /Weak Areas \(5\)/ }).waitFor();
+
+      const history = await api('/api/tests/history', { token: tokenA });
+      assert.equal(history.status, 200);
+      assert.equal(history.json.attempts.length, 1);
+      assert.equal(history.json.attempts[0].id, attempt.id);
+      assert.equal('questions' in history.json.attempts[0], false);
+      assertNoAnswerLeak(history, 'history response');
+
+      const submittedGet = await api(`/api/tests/attempts/${encodeURIComponent(attempt.id)}`, {
+        token: tokenA,
+      });
+      assert.equal(submittedGet.status, 200);
+      assert.equal(submittedGet.json.attempt.status, 'submitted');
+      assert.equal('questions' in submittedGet.json.attempt, false);
+      assertNoAnswerLeak(submittedGet.json, 'submitted attempt get');
+
+      const duplicateSubmit = await api(
+        `/api/tests/attempts/${encodeURIComponent(attempt.id)}/submit`,
+        { method: 'POST', token: tokenA }
+      );
+      assert.equal(duplicateSubmit.status, 200);
+      assert.equal(duplicateSubmit.json.attempt.result.totalScore, 1);
+
+      const { page: pageB } = await openContext('studentB-isolation');
+      await login(pageB, users.studentB);
+      const tokenB = await getToken(pageB);
+      const crossAttempt = await api(
+        `/api/tests/attempts/${encodeURIComponent(attempt.id)}`,
+        { token: tokenB }
+      );
+      assert.equal(crossAttempt.status, 404);
+      assert.equal(crossAttempt.json?.error?.code, 'ATTEMPT_NOT_FOUND');
+      const historyB = await api('/api/tests/history', { token: tokenB });
+      assert.equal(historyB.status, 200);
+      assert.deepEqual(historyB.json.attempts, []);
+
+      await page.getByRole('button', { name: 'Back to Tests' }).click();
+      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      await waitForCondition(
+        async () => {
+          const text = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+          return (
+            text.includes('Score: 1 / 200') &&
+            text.includes(
+              'Weak areas: General Abilities, English, General Knowledge, Islamic Studies, Urdu'
+            )
+          );
+        },
+        { label: 'MPT history and weak areas on tests page' }
+      );
+      runState.mptAttemptId = attempt.id;
+    });
+
+    await runTest('server createdAt unlock rules and Grand Test with weak weighting', async () => {
+      runPythonStep(
+        pyEnv,
+        [
+          '-m',
+          'scripts.e2e_test_db',
+          'set-created-at',
+          '--email',
+          'student.a@e2e.css-rehbar.test',
+          '--days-ago',
+          '10',
+        ],
+        'shift studentA createdAt to 10 days ago'
+      );
+
+      const { page } = await openContext('studentA');
+      await login(page, users.studentA);
+      await page.goto(`${baseUrl}tests`, { waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      const tokenA = await getToken(page);
+
+      const autoResponse = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/tests/dev-override') &&
+          response.request().method() === 'PUT'
+      );
+      await page.getByRole('button', { name: /Auto \(Day 10\)/ }).click();
+      assert.equal((await autoResponse).status(), 200);
+      await page.getByText(/weekly cooldown active/i).waitFor();
+
+      const cooldownOverview = await api('/api/tests/overview', { token: tokenA });
+      assert.equal(cooldownOverview.status, 200);
+      assert(cooldownOverview.json.eligibility.daysSinceJoined >= 10);
+      assert.equal(cooldownOverview.json.eligibility.mockTestUnlocked, false);
+      assert.equal(cooldownOverview.json.eligibility.mockLockReason, 'cooldown');
+      assert(cooldownOverview.json.eligibility.mockDaysRemaining > 0);
+      assert(cooldownOverview.json.eligibility.mockDaysRemaining <= 7);
+      assert.equal(cooldownOverview.json.eligibility.grandTestUnlocked, false);
+      assert.equal(cooldownOverview.json.eligibility.grandLockReason, 'signup');
+      assert.equal(cooldownOverview.json.weakAreas.sectionIds.length, 5);
+      assert(
+        cooldownOverview.json.weakAreas.effectiveWeakSubjectIds.includes(
+          'general-science-ability'
+        )
+      );
+      assert.equal(cooldownOverview.json.eligibility.devOverride, 'auto');
+      await page.getByText(/Locked until .*unlocks after 90 days/i).waitFor();
+
+      runPythonStep(
+        pyEnv,
+        [
+          '-m',
+          'scripts.e2e_test_db',
+          'set-created-at',
+          '--email',
+          'student.a@e2e.css-rehbar.test',
+          '--days-ago',
+          '95',
+        ],
+        'shift studentA createdAt to 95 days ago'
+      );
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      await page.getByRole('button', { name: 'Start Grand Test' }).waitFor();
+
+      const grandOverview = await api('/api/tests/overview', { token: tokenA });
+      assert(grandOverview.json.eligibility.daysSinceJoined >= 95);
+      assert.equal(grandOverview.json.eligibility.mockTestUnlocked, false);
+      assert.equal(grandOverview.json.eligibility.mockLockReason, 'cooldown');
+      assert.equal(grandOverview.json.eligibility.grandTestUnlocked, true);
+      assert.equal(grandOverview.json.eligibility.grandLockReason, null);
+      assert.equal(grandOverview.json.grandSelection.valid, true);
+      assert.equal(grandOverview.json.grandSelection.marks, 600);
+      const effectiveWeakIds = grandOverview.json.weakAreas.effectiveWeakSubjectIds;
+
+      const grandStartPromise = page.waitForResponse(
+        (response) =>
+          response.url().endsWith('/api/tests/attempts') &&
+          response.request().method() === 'POST'
+      );
+      await page.getByRole('button', { name: 'Start Grand Test' }).click();
+      const grandStart = await grandStartPromise;
+      assert.equal(grandStart.status(), 200);
+      const grandPayload = await grandStart.json();
+      assertNoAnswerLeak(grandPayload, 'Grand Test start response');
+      const grandAttempt = grandPayload.attempt;
+      assert.equal(grandAttempt.examType, 'grand');
+      assert.equal(grandAttempt.status, 'in_progress');
+      assert.equal(grandAttempt.questions.length, 100);
+      assert.equal(grandAttempt.rules.totalQuestions, 100);
+      assert.equal(grandAttempt.rules.passMark, 40);
+      assert.equal(grandAttempt.rules.negativeMarking, 0);
+      assert.equal(
+        Date.parse(grandAttempt.expiresAt) - Date.parse(grandAttempt.startedAt),
+        180 * 60 * 1000
+      );
+      assert.equal(new Set(grandAttempt.questions.map((q) => q.prompt)).size, 100);
+      assert.equal(grandAttempt.rules.sections.length, 11);
+      assert.equal(
+        grandAttempt.rules.sections.reduce((sum, section) => sum + section.count, 0),
+        100
+      );
+      const compulsorySections = grandAttempt.rules.sections.filter(
+        (section) => section.kind === 'compulsory'
+      );
+      const optionalSections = grandAttempt.rules.sections.filter(
+        (section) => section.kind === 'optional'
+      );
+      assert.equal(compulsorySections.length, 6);
+      assert.equal(optionalSections.length, 5);
+      assert.deepEqual(
+        optionalSections.map((section) => section.id).sort(),
+        [...VALID_OPTIONAL_IDS].sort()
+      );
+      const weakGrandSections = grandAttempt.rules.sections.filter((section) =>
+        effectiveWeakIds.includes(section.id)
+      );
+      const normalGrandSections = grandAttempt.rules.sections.filter(
+        (section) => !effectiveWeakIds.includes(section.id)
+      );
+      assert(weakGrandSections.length >= 1, 'Expected weak subject weighting');
+      assert(normalGrandSections.length >= 1, 'Expected normal subjects too');
+      const minWeakCount = Math.min(...weakGrandSections.map((section) => section.count));
+      const maxNormalCount = Math.max(...normalGrandSections.map((section) => section.count));
+      assert(
+        minWeakCount > maxNormalCount,
+        `Weak subjects should receive more questions: weak=${minWeakCount}, normal=${maxNormalCount}`
+      );
+
+      await page.getByText('Question 1 of 100').waitFor();
+      const grandRadios = page
+        .getByRole('radiogroup', { name: 'Answer choices' })
+        .getByRole('radio');
+      await grandRadios.nth(0).click();
+      await page.getByRole('button', { name: /Submit \(1\/100\)/ }).waitFor();
+      const grandSubmitPromise = page.waitForResponse(
+        (response) =>
+          response.url().endsWith(`/api/tests/attempts/${grandAttempt.id}/submit`) &&
+          response.request().method() === 'POST'
+      );
+      await page.getByRole('button', { name: /Submit \(1\/100\)/ }).click();
+      const grandSubmit = await grandSubmitPromise;
+      assert.equal(grandSubmit.status(), 200);
+      const grandSubmitPayload = await grandSubmit.json();
+      assertNoAnswerLeak(grandSubmitPayload, 'Grand Test submit response');
+      const grandResult = grandSubmitPayload.attempt.result;
+      assert.equal(grandResult.totalAttempted, 1);
+      assert.equal(grandResult.totalCorrect, 1);
+      assert.equal(grandResult.totalScore, 1);
+      assert.equal(grandResult.totalPossible, 100);
+      assert.equal(grandResult.passMark, 40);
+      assert.equal(grandResult.sections.length, 11);
+      assert(grandResult.weakAreas.length >= 1);
+      await page.getByRole('heading', { name: /Score: 1 \/ 100/ }).waitFor();
+      await page.getByText(/Pass mark: 40/).waitFor();
+
+      const history = await api('/api/tests/history', { token: tokenA });
+      assert.equal(history.status, 200);
+      assert.equal(history.json.attempts.length, 2);
+      assert(history.json.attempts.some((item) => item.examType === 'mpt'));
+      assert(history.json.attempts.some((item) => item.examType === 'grand'));
+      assertNoAnswerLeak(history, 'history after Grand Test');
+
+      await page.getByRole('button', { name: 'Back to Tests' }).click();
+      await page.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      await waitForCondition(
+        async () => {
+          const text = (await page.locator('body').innerText()).replace(/\s+/g, ' ');
+          return text.includes('Score: 1 / 200') && text.includes('Score: 1 / 100');
+        },
+        { label: 'MPT and Grand Test history on tests page' }
+      );
+
+      runPythonStep(
+        pyEnv,
+        [
+          '-m',
+          'scripts.e2e_test_db',
+          'set-created-at',
+          '--email',
+          'student.b@e2e.css-rehbar.test',
+          '--days-ago',
+          '8',
+        ],
+        'shift studentB createdAt to 8 days ago'
+      );
+      const { page: pageB } = await openContext('studentB-day8');
+      await login(pageB, users.studentB);
+      await pageB.goto(`${baseUrl}tests`, { waitUntil: 'domcontentloaded' });
+      await pageB.getByRole('heading', { name: /Mock Tests, MPT & Grand Test/i }).waitFor();
+      await pageB.getByRole('button', { name: /Start 200-MCQ MPT/i }).waitFor();
+      const tokenB = await getToken(pageB);
+      const overviewB = await api('/api/tests/overview', { token: tokenB });
+      assert(overviewB.json.eligibility.daysSinceJoined >= 8);
+      assert.equal(overviewB.json.eligibility.mockTestUnlocked, true);
+      assert.equal(overviewB.json.eligibility.mockLockReason, null);
+      assert.equal(overviewB.json.eligibility.grandTestUnlocked, false);
+      assert.equal(overviewB.json.eligibility.grandLockReason, 'signup');
+      assert(overviewB.json.eligibility.grandDaysRemaining > 0);
+      const historyB = await api('/api/tests/history', { token: tokenB });
+      assert.deepEqual(historyB.json.attempts, []);
     });
   } catch (error) {
     failureCount += 1;

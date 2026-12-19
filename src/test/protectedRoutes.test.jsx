@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
 import App from '../App';
 
@@ -67,6 +67,101 @@ function renderAt(path) {
 beforeEach(() => {
   authMock.state = { user: null, error: null };
   authMock.listeners = [];
+  const nowIso = new Date().toISOString();
+  const overview = {
+    serverTime: nowIso,
+    config: {
+      mpt: {
+        id: 'mpt-200',
+        examType: 'mpt',
+        title: 'CSS MPT Full-Length Simulator',
+        totalQuestions: 200,
+        durationMinutes: 200,
+        totalMarks: 200,
+        passMark: 66,
+        marksPerCorrect: 1,
+        negativeMarking: 0,
+        weakAreaThresholdPercent: 45,
+        sections: [
+          { id: 'general-abilities', name: 'General Abilities', count: 60 },
+          { id: 'english', name: 'English', count: 50 },
+          { id: 'general-knowledge', name: 'General Knowledge', count: 50 },
+          { id: 'islamic-studies', name: 'Islamic Studies', count: 20 },
+          { id: 'urdu', name: 'Urdu', count: 20 },
+        ],
+      },
+      grand: {
+        id: 'grand-test',
+        examType: 'grand',
+        title: 'CSS Grand Test — Compulsory & Optional',
+        unlockAfterDays: 90,
+        totalQuestions: 100,
+        durationMinutes: 180,
+        totalMarks: 100,
+        passMark: 40,
+        marksPerCorrect: 1,
+        negativeMarking: 0,
+        weakAreaThresholdPercent: 45,
+        weakSubjectWeight: 2,
+        normalSubjectWeight: 1,
+      },
+    },
+    unlock: { mockTestUnlockDays: 7, mockTestIntervalDays: 7, grandTestUnlockDays: 90 },
+    eligibility: {
+      daysSinceJoined: 10,
+      mockTestUnlocked: true,
+      grandTestUnlocked: false,
+      mockLockReason: null,
+      grandLockReason: 'signup',
+      mockDaysRemaining: 0,
+      grandDaysRemaining: 80,
+      nextMockUnlockDate: null,
+      mockCooldownUntil: null,
+      grandTestUnlockDate: nowIso,
+      devOverrideEnabled: false,
+      devOverride: 'auto',
+    },
+    activeAttempts: { mpt: null, grand: null },
+    weakAreas: { sectionIds: [], subjectIds: [], effectiveWeakSubjectIds: [] },
+    grandSelection: { selectedOptionalIds: [], valid: false, marks: 0, errors: [] },
+  };
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url) => {
+      const target = String(url);
+      if (target.endsWith('/api/admin/content')) {
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => 'application/json' },
+          text: async () => JSON.stringify({ pdfs: [], mcqs: [] }),
+          json: async () => ({ pdfs: [], mcqs: [] }),
+        };
+      }
+      if (target.endsWith('/api/tests/overview')) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(overview),
+          json: async () => overview,
+        };
+      }
+      if (target.endsWith('/api/tests/history')) {
+        const history = { attempts: [] };
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify(history),
+          json: async () => history,
+        };
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    })
+  );
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
 });
 
 describe('protected routes (unauthenticated)', () => {

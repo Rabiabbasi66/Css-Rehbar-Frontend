@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -9,15 +9,13 @@ import {
   RotateCcw,
   Save,
 } from 'lucide-react';
-import { getGrandTestExam } from '../../services/grandTestService';
 import {
-  clearExamProgress,
-  getMptExam,
-  getWeakSubjectIds,
-  loadAutosavedExam,
-  recordWeakAreas,
-  saveExamProgress,
-  scoreAttempt,
+  autosaveTestAttempt,
+  clockSkewFromServer,
+  computeRemainingSeconds,
+  formatTimer,
+  startTestAttempt,
+  submitTestAttempt,
 } from '../../services/testService';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
@@ -25,122 +23,328 @@ import { Card } from '../ui/Card';
 import { StateView } from '../ui/StateView';
 import styles from './MptRunner.module.css';
 
-function formatTimer(totalSeconds) {
-  const hrs = Math.floor(totalSeconds / 3600);
-  const mins = Math.floor((totalSeconds % 3600) / 60);
-  const secs = totalSeconds % 60;
-  return [hrs, mins, secs].map((v) => String(v).padStart(2, '0')).join(':');
+function formatSavedTime(iso) {
+  try {
+    return new Date(iso).toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch {
+    return '';
+  }
 }
 
-export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }) {
+export function MptRunner({ onExit, examType = 'mpt' }) {
   const isGrand = examType === 'grand';
   const examLabel = isGrand ? 'Grand Test' : 'MPT';
 
-  const [exam, setExam] = useState(null);
+  const [attempt, setAttempt] = useState(null);
   const [status, setStatus] = useState('loading');
   const [error, setError] = useState('');
+  const [errorDetails, setErrorDetails] = useState(null);
+  const [resumed, setResumed] = useState(false);
 
   const [currentIndex, setCurrentIndex] = useState(0);
   const [answers, setAnswers] = useState({});
   const [flaggedIds, setFlaggedIds] = useState([]);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [clockSkewMs, setClockSkewMs] = useState(0);
   const [paletteSection, setPaletteSection] = useState('all');
   const [result, setResult] = useState(null);
-  const [lastSavedAt, setLastSavedAt] = useState(null);
 
-  const loadExam = useCallback(async () => {
+  const [saveState, setSaveState] = useState('idle');
+  const [lastSavedAt, setLastSavedAt] = useState(null);
+  const [saveError, setSaveError] = useState('');
+  const [submitError, setSubmitError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const mountedRef = useRef(true);
+  const loadingRef = useRef(false);
+  const attemptRef = useRef(null);
+  const answersRef = useRef({});
+  const flaggedRef = useRef([]);
+  const currentIndexRef = useRef(0);
+  const dirtyRef = useRef(false);
+  const savingRef = useRef(false);
+  const savingPromiseRef = useRef(null);
+  const pendingRef = useRef(false);
+  const submitInFlightRef = useRef(false);
+  const autoSubmitTriedRef = useRef(false);
+  const retryTimerRef = useRef(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+    };
+  }, []);
+
+  const applySubmitted = useCallback((payload) => {
+    attemptRef.current = null;
+    dirtyRef.current = false;
+    pendingRef.current = false;
+    autoSubmitTriedRef.current = false;
+    if (retryTimerRef.current) {
+      clearTimeout(retryTimerRef.current);
+      retryTimerRef.current = null;
+    }
+    setAttempt(null);
+    setResult(payload);
+    setSecondsLeft(0);
+    setSaveState('idle');
+    setSaveError('');
+    setSubmitting(false);
+  }, []);
+
+  const hydrateActive = useCallback((payload) => {
+    const questions = Array.isArray(payload.questions) ? payload.questions : [];
+    const lastIndex = Math.max(0, questions.length - 1);
+    const savedIndex = Number.isInteger(payload.currentIndex)
+      ? Math.max(0, Math.min(lastIndex, payload.currentIndex))
+      : 0;
+    attemptRef.current = payload;
+    answersRef.current = payload.answers || {};
+    flaggedRef.current = payload.flaggedIds || [];
+    currentIndexRef.current = savedIndex;
+    dirtyRef.current = false;
+    pendingRef.current = false;
+    autoSubmitTriedRef.current = false;
+
+    const skew = clockSkewFromServer(payload.serverTime, Date.now());
+    setAttempt(payload);
+    setAnswers(answersRef.current);
+    setFlaggedIds(flaggedRef.current);
+    setCurrentIndex(savedIndex);
+    setClockSkewMs(skew);
+    setSecondsLeft(computeRemainingSeconds(payload.expiresAt, skew));
+    setLastSavedAt(payload.lastSavedAt || payload.startedAt || null);
+    setSaveState('saved');
+    setSaveError('');
+    setSubmitError('');
+    setResult(null);
+  }, []);
+
+  const loadAttempt = useCallback(async () => {
+    if (loadingRef.current) return;
+    loadingRef.current = true;
     setStatus('loading');
     setError('');
+    setErrorDetails(null);
+    setResumed(false);
+    setSubmitError('');
+    setResult(null);
+    setAttempt(null);
+    attemptRef.current = null;
+    dirtyRef.current = false;
+    pendingRef.current = false;
+    autoSubmitTriedRef.current = false;
+    setSaveState('idle');
+    setLastSavedAt(null);
     try {
-      const res = isGrand
-        ? await getGrandTestExam({
-            selectedOptionalIds,
-            weakSubjectIds: getWeakSubjectIds(),
-          })
-        : await getMptExam();
-      const loadedExam = res.data;
-      setExam(loadedExam);
-
-      const saved = loadAutosavedExam(examType);
-      if (saved && !saved.submitted) {
-        setAnswers(saved.answers || {});
-        setFlaggedIds(saved.flaggedIds || []);
-        setCurrentIndex(saved.currentIndex || 0);
-        setSecondsLeft(
-          typeof saved.secondsLeft === 'number'
-            ? saved.secondsLeft
-            : loadedExam.rules.durationMinutes * 60
-        );
-      } else {
-        setSecondsLeft(loadedExam.rules.durationMinutes * 60);
+      const res = await startTestAttempt(examType);
+      if (!mountedRef.current) return;
+      const payload = res.data?.attempt;
+      if (!payload) {
+        throw new Error(`The server did not return a ${examLabel} attempt. Please try again.`);
       }
+      if (payload.status === 'submitted') {
+        applySubmitted(payload);
+        setStatus('ready');
+        return;
+      }
+      hydrateActive(payload);
+      setResumed(Boolean(res.data?.resumed));
       setStatus('ready');
     } catch (err) {
-      setError(err.message || `Could not load ${examLabel} exam.`);
+      if (!mountedRef.current) return;
+      setError(err?.message || `Could not load ${examLabel} exam.`);
+      setErrorDetails(err?.details || null);
       setStatus('error');
+    } finally {
+      loadingRef.current = false;
     }
-  }, [examType, examLabel, isGrand, selectedOptionalIds]);
+  }, [applySubmitted, examLabel, examType, hydrateActive]);
 
   useEffect(() => {
-    loadExam();
-  }, [loadExam]);
+    loadAttempt();
+  }, [loadAttempt]);
 
-  const handleSubmitExam = useCallback(
-    (autoSubmitted = false) => {
-      if (!exam || result) return;
-      const scored = scoreAttempt(exam.questions, answers, exam.rules);
-      if (isGrand) {
-        recordWeakAreas({ subjectIds: scored.weakAreas.map((sec) => sec.id) });
-      } else {
-        recordWeakAreas({ sectionIds: scored.weakAreas.map((sec) => sec.id) });
+  const flushProgress = useCallback(
+    ({ keepalive = false } = {}) => {
+      const current = attemptRef.current;
+      if (!current) return Promise.resolve(null);
+      if (savingRef.current) {
+        if (dirtyRef.current) pendingRef.current = true;
+        return savingPromiseRef.current || Promise.resolve(null);
       }
-      setResult({ ...scored, autoSubmitted });
-      clearExamProgress(examType);
+      if (!dirtyRef.current) return Promise.resolve(null);
+
+      dirtyRef.current = false;
+      savingRef.current = true;
+      if (mountedRef.current) setSaveState('saving');
+
+      const run = (async () => {
+        try {
+          const res = await autosaveTestAttempt(
+            current.id,
+            {
+              answers: answersRef.current,
+              flaggedIds: flaggedRef.current,
+              currentIndex: currentIndexRef.current,
+            },
+            { keepalive }
+          );
+          const updated = res.data?.attempt;
+          if (!mountedRef.current) return updated;
+          if (updated?.status === 'submitted') {
+            applySubmitted(updated);
+            return updated;
+          }
+          if (updated) {
+            if (updated.serverTime) {
+              setClockSkewMs(clockSkewFromServer(updated.serverTime, Date.now()));
+            }
+            setLastSavedAt(updated.lastSavedAt || new Date().toISOString());
+            setSaveState('saved');
+            setSaveError('');
+          }
+          return updated;
+        } catch (err) {
+          if (err?.code === 'ATTEMPT_NOT_FOUND') {
+            dirtyRef.current = false;
+            if (mountedRef.current) {
+              setSaveState('error');
+              setSaveError('This attempt could not be found on the server.');
+            }
+            return null;
+          }
+          dirtyRef.current = true;
+          if (mountedRef.current) {
+            setSaveState('error');
+            setSaveError(err?.message || 'Could not autosave. Retrying...');
+            if (retryTimerRef.current) clearTimeout(retryTimerRef.current);
+            retryTimerRef.current = setTimeout(() => {
+              retryTimerRef.current = null;
+              if (dirtyRef.current && attemptRef.current && mountedRef.current) {
+                flushProgress({ keepalive: true });
+              }
+            }, 4000);
+          }
+          return null;
+        } finally {
+          savingRef.current = false;
+          savingPromiseRef.current = null;
+          if (pendingRef.current) {
+            pendingRef.current = false;
+            if (dirtyRef.current && attemptRef.current && mountedRef.current) {
+              flushProgress();
+            }
+          }
+        }
+      })();
+
+      savingPromiseRef.current = run;
+      return run;
     },
-    [exam, answers, result, isGrand, examType]
+    [applySubmitted]
   );
 
-  // Countdown timer + auto-submit at 0
-  useEffect(() => {
-    if (status !== 'ready' || result) return undefined;
-
-    const timer = setInterval(() => {
-      setSecondsLeft((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          return 0;
+  const handleSubmit = useCallback(
+    async (autoSubmitted = false) => {
+      const current = attemptRef.current;
+      if (!current || submitInFlightRef.current) return;
+      if (autoSubmitted && autoSubmitTriedRef.current) return;
+      if (autoSubmitted) autoSubmitTriedRef.current = true;
+      submitInFlightRef.current = true;
+      setSubmitting(true);
+      setSubmitError('');
+      try {
+        const res = await submitTestAttempt(current.id, {
+          answers: answersRef.current,
+          flaggedIds: flaggedRef.current,
+          currentIndex: currentIndexRef.current,
+        });
+        const payload = res.data?.attempt;
+        if (!payload) {
+          throw new Error('The server did not return a result. Please try again.');
         }
-        return prev - 1;
-      });
-    }, 1000);
+        if (!mountedRef.current) return;
+        applySubmitted(payload);
+      } catch (err) {
+        if (!mountedRef.current) return;
+        setSubmitting(false);
+        setSubmitError(
+          err?.message || `Could not submit ${examLabel}. Your progress is saved on the server.`
+        );
+      } finally {
+        submitInFlightRef.current = false;
+      }
+    },
+    [applySubmitted, examLabel]
+  );
 
+  // Server-clock countdown and automatic submit at expiry.
+  useEffect(() => {
+    if (status !== 'ready' || result || !attempt) return undefined;
+    const tick = () => {
+      const remaining = computeRemainingSeconds(attempt.expiresAt, clockSkewMs);
+      setSecondsLeft(remaining);
+      if (remaining <= 0) handleSubmit(true);
+    };
+    tick();
+    const timer = setInterval(tick, 1000);
     return () => clearInterval(timer);
-  }, [status, result]);
+  }, [status, result, attempt, clockSkewMs, handleSubmit]);
 
+  // Debounced server-side autosave.
   useEffect(() => {
-    if (status === 'ready' && !result && secondsLeft === 0) {
-      handleSubmitExam(true);
-    }
-  }, [status, result, secondsLeft, handleSubmitExam]);
+    if (status !== 'ready' || result || !attempt || !dirtyRef.current) return undefined;
+    const timer = setTimeout(() => {
+      flushProgress();
+    }, 800);
+    return () => clearTimeout(timer);
+  }, [status, result, attempt, answers, flaggedIds, currentIndex, flushProgress]);
 
-  // Autosave whenever answers, flags, index, or time changes
+  // Best-effort flush when the tab is hidden, reloaded, or closed.
   useEffect(() => {
-    if (status !== 'ready' || result) return;
-    saveExamProgress(examType, {
-      answers,
-      flaggedIds,
-      currentIndex,
-      secondsLeft,
-      submitted: false,
-    });
-    setLastSavedAt(new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-  }, [status, result, answers, flaggedIds, currentIndex, secondsLeft, examType]);
+    if (status !== 'ready' || result || !attempt) return undefined;
+    const flushOnHide = () => {
+      if (dirtyRef.current) flushProgress({ keepalive: true });
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') flushOnHide();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', flushOnHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', flushOnHide);
+    };
+  }, [status, result, attempt, flushProgress]);
 
   const paletteQuestions = useMemo(() => {
-    if (!exam) return [];
-    if (paletteSection === 'all') return exam.questions;
-    return exam.questions.filter((q) => q.sectionId === paletteSection);
-  }, [exam, paletteSection]);
+    if (!attempt) return [];
+    if (paletteSection === 'all') return attempt.questions;
+    return attempt.questions.filter((q) => q.sectionId === paletteSection);
+  }, [attempt, paletteSection]);
+
+  const handleExit = async () => {
+    for (let round = 0; round < 2 && attemptRef.current; round += 1) {
+      if (savingRef.current && savingPromiseRef.current) {
+        await savingPromiseRef.current;
+      }
+      if (!attemptRef.current || !dirtyRef.current) break;
+      const savePromise = flushProgress({ keepalive: true });
+      if (savePromise) await savePromise;
+      if (!savingRef.current && dirtyRef.current) break;
+    }
+    if (savingRef.current && savingPromiseRef.current) {
+      await savingPromiseRef.current;
+    }
+    onExit();
+  };
 
   if (status === 'loading') {
     return (
@@ -150,42 +354,61 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
       />
     );
   }
-  if (status === 'error') return <StateView status="error" message={error} onRetry={loadExam} />;
 
-  const totalQuestions = exam.questions.length;
-  const currentQuestion = exam.questions[currentIndex];
-  const answeredCount = Object.keys(answers).length;
-  const isFlagged = currentQuestion && flaggedIds.includes(currentQuestion.id);
-
-  const handleSelectOption = (optionIdx) => {
-    setAnswers((prev) => ({ ...prev, [currentQuestion.id]: optionIdx }));
-  };
-
-  const handleToggleFlag = () => {
-    setFlaggedIds((prev) =>
-      prev.includes(currentQuestion.id)
-        ? prev.filter((id) => id !== currentQuestion.id)
-        : [...prev, currentQuestion.id]
+  if (status === 'error') {
+    const shortages = Array.isArray(errorDetails?.shortages) ? errorDetails.shortages : [];
+    return (
+      <div className={styles.errorWrap}>
+        <StateView
+          status="error"
+          title={`Could not start ${examLabel}`}
+          message={error}
+          onRetry={loadAttempt}
+          actionLabel="Try again"
+        />
+        {shortages.length > 0 && (
+          <Card className={styles.shortageCard}>
+            <h2 className={styles.sectionHeading}>Approved Questions Needed</h2>
+            <p className={styles.weakNote}>
+              Questions are never repeated to fill a paper. Add and approve more MCQs in the
+              Admin Console, then try again.
+            </p>
+            <ul className={styles.weakList}>
+              {shortages.map((item) => (
+                <li key={item.sectionId}>
+                  <strong>{item.sectionName}</strong>: {item.available} approved available,{' '}
+                  {item.required} required.
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+        <div className={styles.errorActions}>
+          <Button variant="secondary" size="sm" onClick={onExit}>
+            <ArrowLeft size={15} aria-hidden="true" />
+            Back to Tests
+          </Button>
+        </div>
+      </div>
     );
-  };
-
-  const handleRestart = () => {
-    clearExamProgress(examType);
-    setAnswers({});
-    setFlaggedIds([]);
-    setCurrentIndex(0);
-    setSecondsLeft(exam.rules.durationMinutes * 60);
-    setResult(null);
-  };
+  }
 
   if (result) {
+    const res = result.result || {};
+    const resultRules = result.rules || {};
+    const sections = Array.isArray(res.sections) ? res.sections : [];
+    const weakAreas = Array.isArray(res.weakAreas) ? res.weakAreas : [];
+    const threshold = resultRules.weakAreaThresholdPercent ?? 0;
+    const totalQuestions =
+      result.totalQuestions || sections.reduce((sum, sec) => sum + (sec.total || 0), 0);
+
     return (
       <div className={styles.resultWrap}>
-        <Card accent={result.passed ? 'teal' : 'coral'} className={styles.resultCard}>
+        <Card accent={res.passed ? 'teal' : 'coral'} className={styles.resultCard}>
           <div className={styles.resultTop}>
             <div>
-              <Badge tone={result.passed ? 'teal' : 'coral'}>
-                {result.passed
+              <Badge tone={res.passed ? 'teal' : 'coral'}>
+                {res.passed
                   ? isGrand
                     ? 'Passed Grand Test'
                     : 'Passed MPT Threshold'
@@ -194,17 +417,18 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
                     : 'Below Pass Mark'}
               </Badge>
               <h1 className={styles.resultTitle}>
-                Score: {result.totalScore} / {result.totalPossible}
+                Score: {res.totalScore} / {res.totalPossible}
               </h1>
               <p className={styles.resultSub}>
-                Pass mark: {result.passMark} • Attempted: {result.totalAttempted} / {totalQuestions}
-                {result.autoSubmitted ? ' • Auto-submitted when timer ended' : ''}
+                Pass mark: {res.passMark} • Attempted: {res.totalAttempted} / {totalQuestions} •
+                Correct: {res.totalCorrect} • Wrong: {res.totalWrong}
+                {res.autoSubmitted ? ' • Auto-submitted when timer ended' : ''}
               </p>
             </div>
             <div className={styles.resultActions}>
-              <Button variant="secondary" size="sm" onClick={handleRestart}>
+              <Button variant="secondary" size="sm" onClick={loadAttempt}>
                 <RotateCcw size={15} aria-hidden="true" />
-                Retake {examLabel}
+                Take Another {examLabel}
               </Button>
               <Button variant="ghost" size="sm" onClick={onExit}>
                 Back to Tests
@@ -214,7 +438,7 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
 
           <h2 className={styles.sectionHeading}>Section Breakdown</h2>
           <div className={styles.sectionGrid}>
-            {result.sections.map((sec) => (
+            {sections.map((sec) => (
               <div key={sec.id} className={styles.secBox}>
                 <div className={styles.secRow}>
                   <strong>{sec.name}</strong>
@@ -225,7 +449,7 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
                 <div className={styles.secTrack}>
                   <div
                     className={`${styles.secFill} ${
-                      sec.percent < exam.rules.weakAreaThresholdPercent ? styles.secWeak : ''
+                      sec.percent < threshold ? styles.secWeak : ''
                     }`}
                     style={{ width: `${sec.percent}%` }}
                   />
@@ -237,18 +461,16 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
           <div className={styles.weakBox}>
             <div className={styles.weakHeader}>
               <AlertCircle size={18} color="#B83D19" aria-hidden="true" />
-              <h2 className={styles.sectionHeading}>
-                Weak Areas ({result.weakAreas.length})
-              </h2>
+              <h2 className={styles.sectionHeading}>Weak Areas ({weakAreas.length})</h2>
             </div>
-            {result.weakAreas.length === 0 ? (
+            {weakAreas.length === 0 ? (
               <p className={styles.weakNote}>
-                All sections met the {exam.rules.weakAreaThresholdPercent}% threshold. Keep
-                drilling timed sets to widen your margin.
+                All sections met the {threshold}% threshold. Keep drilling timed sets to widen your
+                margin.
               </p>
             ) : (
               <ul className={styles.weakList}>
-                {result.weakAreas.map((sec) => (
+                {weakAreas.map((sec) => (
                   <li key={sec.id}>
                     <strong>{sec.name}</strong> ({sec.score}/{sec.total} — {sec.percent}%):
                     {isGrand
@@ -264,23 +486,92 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
     );
   }
 
+  if (!attempt) {
+    return (
+      <StateView
+        status="error"
+        title={`Could not open ${examLabel}`}
+        message="The attempt data was missing. Please go back and try again."
+        onRetry={loadAttempt}
+      />
+    );
+  }
+
+  const questions = attempt.questions || [];
+  const totalQuestions = questions.length;
+  const currentQuestion = questions[currentIndex];
+  if (!currentQuestion) {
+    return (
+      <StateView
+        status="error"
+        title={`Could not open ${examLabel}`}
+        message="This attempt has no questions. Please go back and try again."
+        onRetry={loadAttempt}
+      />
+    );
+  }
+
+  const answeredCount = Object.keys(answers).length;
+  const isFlagged = flaggedIds.includes(currentQuestion.id);
+  const timeLocked = secondsLeft <= 0;
+  const editsDisabled = submitting || timeLocked;
+
+  const handleSelectOption = (optionIdx) => {
+    if (editsDisabled) return;
+    const next = { ...answersRef.current, [currentQuestion.id]: optionIdx };
+    answersRef.current = next;
+    dirtyRef.current = true;
+    setAnswers(next);
+  };
+
+  const handleToggleFlag = () => {
+    if (editsDisabled) return;
+    const next = flaggedRef.current.includes(currentQuestion.id)
+      ? flaggedRef.current.filter((id) => id !== currentQuestion.id)
+      : [...flaggedRef.current, currentQuestion.id];
+    flaggedRef.current = next;
+    dirtyRef.current = true;
+    setFlaggedIds(next);
+  };
+
+  const goToIndex = (index) => {
+    if (editsDisabled) return;
+    const clamped = Math.max(0, Math.min(totalQuestions - 1, index));
+    currentIndexRef.current = clamped;
+    dirtyRef.current = true;
+    setCurrentIndex(clamped);
+  };
+
   return (
     <div className={styles.runnerLayout}>
       {/* Top Status Bar */}
       <div className={styles.statusBar}>
         <div className={styles.statusLeft}>
-          <Button variant="ghost" size="sm" onClick={onExit}>
+          <Button variant="ghost" size="sm" onClick={handleExit}>
             <ArrowLeft size={15} aria-hidden="true" />
             Exit
           </Button>
-          <span className={styles.examTitle}>{exam.rules.title}</span>
+          <span className={styles.examTitle}>{attempt.rules?.title || examLabel}</span>
+          {resumed && <Badge tone="teal">Resumed</Badge>}
         </div>
 
         <div className={styles.statusRight}>
-          {lastSavedAt && (
+          {saveState === 'saving' && (
             <span className={styles.autosaveBadge}>
               <Save size={14} aria-hidden="true" />
-              Autosaved {lastSavedAt}
+              Saving...
+            </span>
+          )}
+          {saveState === 'saved' && lastSavedAt && (
+            <span className={styles.autosaveBadge}>
+              <Save size={14} aria-hidden="true" />
+              Saved {formatSavedTime(lastSavedAt)} (server)
+            </span>
+          )}
+          {saveState === 'error' && (
+            <span className={`${styles.autosaveBadge} ${styles.autosaveError}`} title={saveError}>
+              <Save size={14} aria-hidden="true" />
+              Save failed — retrying
             </span>
           )}
           <span
@@ -290,12 +581,32 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
             <Clock size={15} aria-hidden="true" />
             {formatTimer(secondsLeft)}
           </span>
-          <Button variant="primary" size="sm" onClick={() => handleSubmitExam(false)}>
+          <Button
+            variant="primary"
+            size="sm"
+            disabled={submitting}
+            onClick={() => handleSubmit(false)}
+          >
             <CheckCircle2 size={15} aria-hidden="true" />
-            Submit ({answeredCount}/{totalQuestions})
+            {submitting ? 'Submitting...' : `Submit (${answeredCount}/${totalQuestions})`}
           </Button>
         </div>
       </div>
+
+      {submitError && (
+        <div className={styles.submitError} role="alert">
+          <AlertCircle size={16} aria-hidden="true" />
+          <span>{submitError}</span>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={submitting}
+            onClick={() => handleSubmit(false)}
+          >
+            Retry Submit
+          </Button>
+        </div>
+      )}
 
       <div className={styles.workspaceGrid}>
         {/* Question Card */}
@@ -311,6 +622,7 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
               type="button"
               variant={isFlagged ? 'accent' : 'secondary'}
               size="sm"
+              disabled={editsDisabled}
               onClick={handleToggleFlag}
               aria-pressed={isFlagged}
             >
@@ -332,10 +644,11 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
               const selected = answers[currentQuestion.id] === idx;
               return (
                 <button
-                  key={opt}
+                  key={`${currentQuestion.id}-${idx}`}
                   type="button"
                   role="radio"
                   aria-checked={selected}
+                  disabled={editsDisabled}
                   onClick={() => handleSelectOption(idx)}
                   className={`${styles.optionBtn} ${selected ? styles.optionSelected : ''}`}
                 >
@@ -356,8 +669,8 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
             <Button
               variant="secondary"
               size="md"
-              disabled={currentIndex === 0}
-              onClick={() => setCurrentIndex((i) => Math.max(0, i - 1))}
+              disabled={currentIndex === 0 || editsDisabled}
+              onClick={() => goToIndex(currentIndex - 1)}
             >
               <ArrowLeft size={16} aria-hidden="true" />
               Previous
@@ -365,8 +678,8 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
             <Button
               variant="primary"
               size="md"
-              disabled={currentIndex === totalQuestions - 1}
-              onClick={() => setCurrentIndex((i) => Math.min(totalQuestions - 1, i + 1))}
+              disabled={currentIndex === totalQuestions - 1 || editsDisabled}
+              onClick={() => goToIndex(currentIndex + 1)}
             >
               Next
               <ArrowRight size={16} aria-hidden="true" />
@@ -385,7 +698,7 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
               className={styles.sectionSelect}
             >
               <option value="all">All {totalQuestions} MCQs</option>
-              {exam.rules.sections.map((s) => (
+              {(attempt.rules?.sections || []).map((s) => (
                 <option key={s.id} value={s.id}>
                   {s.name} ({s.count})
                 </option>
@@ -394,9 +707,15 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
           </div>
 
           <div className={styles.legend}>
-            <span><i className={`${styles.dot} ${styles.dotAnswered}`} /> Answered ({answeredCount})</span>
-            <span><i className={`${styles.dot} ${styles.dotFlagged}`} /> Flagged ({flaggedIds.length})</span>
-            <span><i className={styles.dot} /> Unanswered</span>
+            <span>
+              <i className={`${styles.dot} ${styles.dotAnswered}`} /> Answered ({answeredCount})
+            </span>
+            <span>
+              <i className={`${styles.dot} ${styles.dotFlagged}`} /> Flagged ({flaggedIds.length})
+            </span>
+            <span>
+              <i className={styles.dot} /> Unanswered
+            </span>
           </div>
 
           <div className={styles.paletteGrid}>
@@ -410,8 +729,11 @@ export function MptRunner({ onExit, examType = 'mpt', selectedOptionalIds = [] }
                 <button
                   key={q.id}
                   type="button"
-                  onClick={() => setCurrentIndex(qIdx)}
-                  aria-label={`Question ${q.number}${isAns ? ', answered' : ''}${isFlag ? ', flagged' : ''}`}
+                  disabled={editsDisabled}
+                  onClick={() => goToIndex(qIdx)}
+                  aria-label={`Question ${q.number}${isAns ? ', answered' : ''}${
+                    isFlag ? ', flagged' : ''
+                  }`}
                   className={`${styles.pBtn} ${isAns ? styles.pAnswered : ''} ${
                     isFlag ? styles.pFlagged : ''
                   } ${isCurrent ? styles.pCurrent : ''}`}

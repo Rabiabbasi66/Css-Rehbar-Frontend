@@ -1,9 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Bookmark, Download, FileText, X } from 'lucide-react';
-import { ADMIN_SUBJECTS, formatFileSize } from '../../services/adminService';
-import { getPdfFile } from '../../services/pdfFileStore';
+import { ADMIN_SUBJECTS, ADMIN_YEARS, formatFileSize } from '../../services/adminService';
 import { getPastPapers } from '../../services/studyLibraryService';
-import { createSamplePaperPdfUrl } from '../../utils/pdfBlob';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
@@ -11,7 +9,7 @@ import { StateView } from '../ui/StateView';
 import styles from './PastPapersView.module.css';
 
 const SUBJECT_FILTERS = ['All', ...ADMIN_SUBJECTS];
-const YEAR_FILTERS = ['All', '2025', '2024', '2023', '2022', '2021'];
+const YEAR_FILTERS = ['All', ...ADMIN_YEARS];
 
 export function PastPapersView({ bookmarkedIds = [], onToggleBookmark }) {
   const [subject, setSubject] = useState('All');
@@ -43,50 +41,21 @@ export function PastPapersView({ bookmarkedIds = [], onToggleBookmark }) {
   }, [subject, year]);
 
   useEffect(() => {
-    let cancelled = false;
-    let objectUrl = null;
-
-    const loadViewer = async () => {
-      if (!activePaper) {
-        setPdfUrl(null);
-        setViewerStatus('idle');
-        setViewerError('');
-        return;
-      }
+    if (!activePaper) {
       setPdfUrl(null);
-      setViewerStatus('loading');
+      setViewerStatus('idle');
       setViewerError('');
-      try {
-        let url;
-        if (activePaper.source === 'upload') {
-          const blob = await getPdfFile(activePaper.id);
-          if (!blob) {
-            throw new Error('The uploaded PDF file was not found in browser storage.');
-          }
-          url = URL.createObjectURL(blob);
-        } else {
-          url = createSamplePaperPdfUrl(activePaper);
-        }
-        if (cancelled) {
-          URL.revokeObjectURL(url);
-          return;
-        }
-        objectUrl = url;
-        setPdfUrl(url);
-        setViewerStatus('ready');
-      } catch (err) {
-        if (!cancelled) {
-          setViewerError(err.message || 'Could not open this PDF.');
-          setViewerStatus('error');
-        }
-      }
-    };
-
-    loadViewer();
-    return () => {
-      cancelled = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
+      return;
+    }
+    if (!activePaper.pdfUrl) {
+      setPdfUrl(null);
+      setViewerError('This past paper does not have a PDF file attached.');
+      setViewerStatus('error');
+      return;
+    }
+    setViewerError('');
+    setPdfUrl(activePaper.pdfUrl);
+    setViewerStatus('ready');
   }, [activePaper, viewerNonce]);
 
   return (
@@ -156,9 +125,8 @@ export function PastPapersView({ bookmarkedIds = [], onToggleBookmark }) {
                 </div>
                 <h3 className={styles.paperTitle}>{paper.title}</h3>
                 <p className={styles.paperMeta}>
-                  {paper.source === 'upload'
-                    ? `${paper.subject} • ${paper.year} • ${formatFileSize(paper.fileSize || 0)} uploaded PDF`
-                    : `${paper.questions.length} sample essay/analytical prompts in preview PDF`}
+                  {paper.subject} • {paper.year}
+                  {paper.fileSize ? ` • ${formatFileSize(paper.fileSize)} uploaded PDF` : ' • PDF'}
                 </p>
                 <div className={styles.cardActions}>
                   <Button variant="primary" size="sm" onClick={() => setActivePaper(paper)}>
@@ -195,23 +163,15 @@ export function PastPapersView({ bookmarkedIds = [], onToggleBookmark }) {
         <Card accent="marigold" className={styles.viewerCard}>
           <div className={styles.viewerHeader}>
             <div>
-              <Badge tone="marigold">
-                {activePaper.source === 'upload'
-                  ? 'PDF Viewer • Uploaded Paper'
-                  : 'PDF Viewer • Sample Paper'}
-              </Badge>
+              <Badge tone="marigold">PDF Viewer • Past Paper</Badge>
               <h2 className={styles.viewerTitle}>{activePaper.title}</h2>
             </div>
             <div className={styles.viewerControls}>
               {pdfUrl && (
                 <Button
                   as="a"
-                  href={pdfUrl}
-                  download={
-                    activePaper.source === 'upload'
-                      ? activePaper.fileName || `${activePaper.id}.pdf`
-                      : `${activePaper.id}.pdf`
-                  }
+                  href={`${pdfUrl}${pdfUrl.includes('?') ? '&' : '?'}download=1`}
+                  download={activePaper.fileName || `${activePaper.id}.pdf`}
                   variant="secondary"
                   size="sm"
                 >
@@ -237,6 +197,7 @@ export function PastPapersView({ bookmarkedIds = [], onToggleBookmark }) {
           )}
           {viewerStatus === 'ready' && pdfUrl && (
             <iframe
+              key={`${activePaper.id}-${viewerNonce}`}
               title={`${activePaper.title} PDF`}
               src={pdfUrl}
               className={styles.pdfFrame}

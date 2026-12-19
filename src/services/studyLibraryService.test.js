@@ -8,9 +8,12 @@ vi.mock('./authService', () => ({
 }));
 
 import {
+  extractApprovedMcqsFromCurriculum,
+  getApprovedMcqsFromBackend,
   getBookmarks,
   getCurriculum,
   getMistakes,
+  getPastPapers,
   recordMistake,
   removeMistake,
   toggleBookmark,
@@ -82,6 +85,99 @@ describe('studyLibraryService backend connection', () => {
       'http://localhost:8000/api/curriculum',
       expect.objectContaining({
         method: 'GET',
+        headers: expect.objectContaining({ Authorization: 'Bearer test-id-token' }),
+      })
+    );
+  });
+
+  it('loads past papers from the backend, sends filters, and resolves pdfUrl', async () => {
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(200, {
+        papers: [
+          {
+            id: 'pp-1',
+            subject: 'Pakistan Affairs',
+            year: 2024,
+            paperCode: 'CE-05',
+            title: 'Pakistan Affairs Paper 2024',
+            fileName: 'paper.pdf',
+            fileSize: 2048,
+            source: 'upload',
+            pdfUrl: '/api/past-papers/pp-1/file',
+          },
+        ],
+      })
+    );
+    const result = await getPastPapers({ subject: 'Pakistan Affairs', year: '2024' });
+    expect(result.data).toHaveLength(1);
+    expect(result.data[0].pdfUrl).toBe(
+      'http://localhost:8000/api/past-papers/pp-1/file'
+    );
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:8000/api/past-papers?subject=Pakistan+Affairs&year=2024',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.not.objectContaining({
+          Authorization: expect.any(String),
+        }),
+      })
+    );
+
+    fetchMock.mockResolvedValueOnce(makeResponse(200, { papers: [] }));
+    await getPastPapers();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://localhost:8000/api/past-papers',
+      expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  it('extracts approved admin MCQs from backend curriculum and ignores regular quizzes', async () => {
+    const subjects = [
+      {
+        ...CURRICULUM_FIXTURE[0],
+        topics: [
+          ...CURRICULUM_FIXTURE[0].topics,
+          {
+            id: 'approved-topic-pakistan-affairs',
+            title: 'Approved Practice MCQs',
+            lessons: [
+              {
+                id: 'approved-lesson-admin',
+                title: 'Admin-Approved Practice MCQs',
+                quiz: [
+                  {
+                    id: 'admin-mcq-1',
+                    prompt: 'Approved question?',
+                    options: ['A', 'B', 'C', 'D'],
+                    correctIndex: 1,
+                    explanation: 'Correct answer: B',
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+      ...CURRICULUM_FIXTURE.slice(1),
+    ];
+    fetchMock.mockResolvedValue(makeResponse(200, { subjects }));
+
+    const extracted = extractApprovedMcqsFromCurriculum(subjects);
+    expect(extracted).toEqual([
+      {
+        id: 'mcq-1',
+        subject: 'Pakistan Affairs',
+        prompt: 'Approved question?',
+        options: ['A', 'B', 'C', 'D'],
+        correctIndex: 1,
+      },
+    ]);
+
+    const fromBackend = await getApprovedMcqsFromBackend();
+    expect(fromBackend).toEqual(extracted);
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      'http://localhost:8000/api/curriculum',
+      expect.objectContaining({
         headers: expect.objectContaining({ Authorization: 'Bearer test-id-token' }),
       })
     );

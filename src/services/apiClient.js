@@ -5,10 +5,16 @@
  */
 
 const DEFAULT_DELAY_MS = 260;
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(
+export const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(
   /\/+$/,
   ''
 );
+
+export function toApiUrl(path) {
+  if (!path) return '';
+  if (/^https?:\/\//i.test(path)) return path;
+  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`;
+}
 
 export class ApiError extends Error {
   constructor(message, { status = 0, code = 'REQUEST_FAILED', details = null } = {}) {
@@ -20,27 +26,7 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest(path, { method = 'GET', body, token, signal } = {}) {
-  const headers = { Accept: 'application/json' };
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
-  if (token) headers.Authorization = `Bearer ${token}`;
-
-  let response;
-  try {
-    response = await fetch(`${API_BASE_URL}${path}`, {
-      method,
-      headers,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
-      signal,
-    });
-  } catch (error) {
-    if (error?.name === 'AbortError') throw error;
-    throw new ApiError(
-      'Could not reach the server. Check your internet connection and make sure the backend is running, then try again.',
-      { code: 'NETWORK_ERROR' }
-    );
-  }
-
+async function parseResponse(response) {
   let payload = null;
   const text = await response.text();
   if (text) {
@@ -61,6 +47,57 @@ export async function apiRequest(path, { method = 'GET', body, token, signal } =
   }
 
   return payload;
+}
+
+function networkError() {
+  return new ApiError(
+    'Could not reach the server. Check your internet connection and make sure the backend is running, then try again.',
+    { code: 'NETWORK_ERROR' }
+  );
+}
+
+export async function apiRequest(path, { method = 'GET', body, token, signal, keepalive } = {}) {
+  const headers = { Accept: 'application/json' };
+  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const fetchOptions = {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+    signal,
+  };
+  if (keepalive) fetchOptions.keepalive = true;
+
+  let response;
+  try {
+    response = await fetch(toApiUrl(path), fetchOptions);
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw networkError();
+  }
+
+  return parseResponse(response);
+}
+
+export async function apiUpload(path, { formData, token, signal } = {}) {
+  const headers = { Accept: 'application/json' };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let response;
+  try {
+    response = await fetch(toApiUrl(path), {
+      method: 'POST',
+      headers,
+      body: formData,
+      signal,
+    });
+  } catch (error) {
+    if (error?.name === 'AbortError') throw error;
+    throw networkError();
+  }
+
+  return parseResponse(response);
 }
 
 export async function simulateRequest(
