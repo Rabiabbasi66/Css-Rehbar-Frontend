@@ -59,6 +59,8 @@ backend/.venv/Scripts/python.exe backend/scripts/verify_past_paper_storage.py --
 
 # 7. Tag topics: syllabus code rules first, then AI batches of 20.
 #    A failed/invalid batch reply is retried once, then marked failed.
+#    Questions matching two syllabus topics almost equally are marked
+#    "ambiguous" and go to the AI queue instead of keeping a code tag.
 #    ALWAYS dry-run before --ai.
 backend/.venv/Scripts/python.exe backend/scripts/tag_past_questions.py --dry-run
 backend/.venv/Scripts/python.exe backend/scripts/tag_past_questions.py --ai
@@ -69,6 +71,10 @@ Reports (work offline from the parsed cache, or `--source db`):
 ```bash
 backend/.venv/Scripts/python.exe backend/scripts/past_paper_reports.py --sample --counts --coverage
 backend/.venv/Scripts/python.exe backend/scripts/past_paper_reports.py --frequency --source db
+
+# Code-tagger quality check: per-subject counts + 10 random tagged
+# questions per subject for manual review -> data/past_papers/reports/tag_quality.md
+backend/.venv/Scripts/python.exe backend/scripts/tag_quality_report.py
 ```
 
 <!-- PIPELINE-STATUS:START -->
@@ -79,8 +85,10 @@ backend/.venv/Scripts/python.exe backend/scripts/past_paper_reports.py --frequen
 | --- | --- | --- | --- |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
-| `import-past-questions` | done | 4235 questions from 229 papers, 0 failed | 2026-12-19T16:09:54 |
+| `import-past-questions` | done | 4181 questions from 226 papers, 3 failed | 2026-12-19T17:57:40 |
+| `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-19T17:48:59 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-19T18:01:56 |
+| `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->
