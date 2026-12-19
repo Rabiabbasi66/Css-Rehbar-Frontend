@@ -89,7 +89,7 @@ backend/.venv/Scripts/python.exe backend/scripts/check_question_subjects.py --sa
 | --- | --- | --- | --- |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
-| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-19T18:33:32 |
+| `import-past-questions` | done | 4235 questions from 229 papers, 0 failed | 2026-12-19T18:41:50 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
 | `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-19T18:33:31 |
