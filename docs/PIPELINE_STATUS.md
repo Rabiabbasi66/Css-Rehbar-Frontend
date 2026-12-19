@@ -2,13 +2,22 @@
 
 Past-paper content pipeline: **download → extract text → split questions →
 import to `past_questions` → tag topics → reports**.
+Syllabus foundation: **official FPSC syllabus PDF → `syllabus_topics`
+collection → draft topics in the curriculum → code tagger + batched AI
+tagging**.
 
-- Raw PDFs live in `data/past_papers/raw/` (gitignored, re-downloadable).
+- Raw PDFs live in `data/past_papers/raw/` and `data/syllabus/raw/`
+  (gitignored, re-downloadable).
 - Excluded from question splitting for now: Arabic, Balochi, Pashto,
   Persian, Punjabi, Sindhi, Urdu Literature ("unsupported by parser").
-- AI tagging uses the Gemini free tier with a daily cap, pause between
-  calls, and a response cache. Run `--dry-run` first to see how many calls
-  are needed.
+- Syllabus topics come **only** from the official FPSC syllabus PDF —
+  nothing is invented. Balochi, Punjabi and Urdu Literature have no
+  extractable text layer in that PDF, so they stay "not found".
+- Past-paper MCQs are stored with `answerStatus: "no_answer"` — they can
+  never enter a mock or Grand test.
+- AI tagging uses the Gemini free tier: **20 questions per API call**,
+  compulsory subjects first, daily cap, pause between calls, response
+  cache. Run `--dry-run` first to see batches and days needed.
 
 Commands are listed in `docs/HANDOFF.md` and each script's `--help`.
 
@@ -25,16 +34,28 @@ backend/.venv/Scripts/python.exe backend/scripts/extract_past_paper_text.py
 
 # 3. Split questions -> data/past_papers/parsed/*.json
 backend/.venv/Scripts/python.exe backend/scripts/parse_past_papers.py
+
+# 3b. Syllabus: extract official topics -> data/syllabus/parsed/
+backend/.venv/Scripts/python.exe backend/scripts/extract_syllabus.py
 ```
 
 Database jobs (use `backend/.env` credentials; safe to re-run):
 
 ```bash
-# 4. Import questions into MongoDB (dry-run first)
+# 4. Import syllabus topics (draft) — feeds curriculum + tagger
+backend/.venv/Scripts/python.exe backend/scripts/import_syllabus.py --dry-run
+backend/.venv/Scripts/python.exe backend/scripts/import_syllabus.py
+
+# 5. Import questions into MongoDB (dry-run first). Re-run after any
+#    parser change — it preserves existing topic tags.
 backend/.venv/Scripts/python.exe backend/scripts/import_past_questions.py --dry-run
 backend/.venv/Scripts/python.exe backend/scripts/import_past_questions.py
 
-# 5. Tag topics: code rules first, then AI. ALWAYS dry-run before --ai.
+# 6. Verify the stored PDFs (count, bytes, 3 download tests)
+backend/.venv/Scripts/python.exe backend/scripts/verify_past_paper_storage.py --sample 3
+
+# 7. Tag topics: syllabus code rules first, then AI batches.
+#    ALWAYS dry-run before --ai.
 backend/.venv/Scripts/python.exe backend/scripts/tag_past_questions.py --dry-run
 backend/.venv/Scripts/python.exe backend/scripts/tag_past_questions.py --ai
 ```
@@ -53,7 +74,9 @@ backend/.venv/Scripts/python.exe backend/scripts/past_paper_reports.py --frequen
 | Job | Status | Progress | Updated |
 | --- | --- | --- | --- |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
+| `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
+| `import-past-questions` | done | 4235 questions from 229 papers, 0 failed | 2026-12-19T16:09:54 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-19T16:02:46 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-19T16:42:00 |
 
 <!-- PIPELINE-STATUS:END -->

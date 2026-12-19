@@ -154,7 +154,10 @@ export function CurriculumBrowser({ bookmarkedIds = [], onToggleBookmark, onReco
                 <div className={styles.rowBetween}>
                   <div>
                     <h3 className={styles.rowTitle}>{topic.title}</h3>
-                    <p className={styles.rowMeta}>{topic.lessons.length} lesson(s)</p>
+                    <p className={styles.rowMeta}>
+                      {topic.lessons.length} lesson(s)
+                      {topic.status === 'draft' ? ' • draft syllabus' : ''}
+                    </p>
                   </div>
                   <Button variant="secondary" size="sm" onClick={() => handleSelectTopic(topic.id)}>
                     Open Topic
@@ -236,12 +239,14 @@ export function CurriculumBrowser({ bookmarkedIds = [], onToggleBookmark, onReco
               ))}
             </ul>
 
-            <div className={styles.lessonFooter}>
-              <Button variant="primary" size="md" onClick={() => setShowQuiz(true)}>
-                Take Lesson Quiz ({activeLesson.quiz.length} Questions)
-                <ChevronRight size={16} aria-hidden="true" />
-              </Button>
-            </div>
+            {activeLesson.quiz.length > 0 && (
+              <div className={styles.lessonFooter}>
+                <Button variant="primary" size="md" onClick={() => setShowQuiz(true)}>
+                  Take Lesson Quiz ({activeLesson.quiz.length} Questions)
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Button>
+              </div>
+            )}
           </Card>
         )}
 
