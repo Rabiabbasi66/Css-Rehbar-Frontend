@@ -35,7 +35,10 @@ backend/.venv/Scripts/python.exe backend/scripts/extract_past_paper_text.py
 # 3. Split questions -> data/past_papers/parsed/*.json
 backend/.venv/Scripts/python.exe backend/scripts/parse_past_papers.py
 
-# 3b. Syllabus: extract official topics -> data/syllabus/parsed/
+# 3b. Syllabus: download official PDF (one file, pause, skip existing)
+backend/.venv/Scripts/python.exe backend/scripts/download_syllabus.py
+
+# 3c. Syllabus: extract official topics -> data/syllabus/parsed/
 backend/.venv/Scripts/python.exe backend/scripts/extract_syllabus.py
 ```
 
@@ -54,7 +57,8 @@ backend/.venv/Scripts/python.exe backend/scripts/import_past_questions.py
 # 6. Verify the stored PDFs (count, bytes, 3 download tests)
 backend/.venv/Scripts/python.exe backend/scripts/verify_past_paper_storage.py --sample 3
 
-# 7. Tag topics: syllabus code rules first, then AI batches.
+# 7. Tag topics: syllabus code rules first, then AI batches of 20.
+#    A failed/invalid batch reply is retried once, then marked failed.
 #    ALWAYS dry-run before --ai.
 backend/.venv/Scripts/python.exe backend/scripts/tag_past_questions.py --dry-run
 backend/.venv/Scripts/python.exe backend/scripts/tag_past_questions.py --ai
@@ -77,6 +81,6 @@ backend/.venv/Scripts/python.exe backend/scripts/past_paper_reports.py --frequen
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
 | `import-past-questions` | done | 4235 questions from 229 papers, 0 failed | 2026-12-19T16:09:54 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-19T16:42:00 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-19T17:48:59 |
 
 <!-- PIPELINE-STATUS:END -->
