@@ -81,18 +81,46 @@ backend/.venv/Scripts/python.exe backend/scripts/tag_quality_report.py
 backend/.venv/Scripts/python.exe backend/scripts/check_question_subjects.py --sample 5
 ```
 
+Study-notes source library (`data/sources/`, gitignored):
+
+```bash
+# Build/refresh the allowed-source library (polite fetch: robots.txt,
+# one request at a time, pause between requests; curl fallback for
+# hosts that fail Python TLS). Records decision + licence per source.
+backend/.venv/Scripts/python.exe backend/scripts/build_source_library.py
+
+# Draft AI study lessons per syllabus topic from ALLOWED sources only.
+# Dry-run first — shows how many Gemini calls are needed.
+backend/.venv/Scripts/python.exe backend/scripts/draft_study_lessons.py --dry-run
+backend/.venv/Scripts/python.exe backend/scripts/draft_study_lessons.py --subject "Pakistan Affairs"
+```
+
+- Sources: official only (FPSC, Constitution of Pakistan, PID/ministries,
+  UN, World Bank) + openly licensed books. CC BY-SA / CC BY-NC / NC-SA
+  are recorded as `restricted` and never used for drafts. Prep sites,
+  Scribd, LibGen, login-walled pages are `skipped`. No free source →
+  `not_found`, nothing is invented.
+- Islamic subjects are flagged `needsScholarReview`; lessons land in the
+  `study_notes` collection as `ai_draft` and merge into the curriculum
+  read-time. This script never writes to `past_questions`.
+- Lesson drafting has its own daily call counter (`ai-lesson-drafting`
+  in `pipeline_state`), separate from question tagging.
+
 <!-- PIPELINE-STATUS:START -->
 
 ## Auto-updated job status
 
 | Job | Status | Progress | Updated |
 | --- | --- | --- | --- |
+| `build-source-library` | done | 22 sources in library; {'allowed': 2, 'restricted': 1} | 2026-12-20T08:03:53 |
+| `draft-study-lessons` | done | drafted=0 notFound=0 noSource=489 failed=0 | 2026-12-20T08:05:44 |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
-| `import-past-questions` | done | 4235 questions from 229 papers, 0 failed | 2026-12-19T18:41:50 |
+| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-20T08:06:47 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-19T18:33:31 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-20T08:06:47 |
+| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-20T08:06:47 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->
