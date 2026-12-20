@@ -112,6 +112,15 @@ backend/.venv/Scripts/python.exe backend/scripts/lesson_sample_report.py --subje
 # Production prep: list/remove all personal_only sources/notes/embeddings
 backend/.venv/Scripts/python.exe backend/scripts/purge_personal_only.py --list
 backend/.venv/Scripts/python.exe backend/scripts/purge_personal_only.py --apply
+
+# Part B: version + coverage tables (syllabus schemes incl. archive.org
+# captures, and subject x year x tier past-paper coverage)
+backend/.venv/Scripts/python.exe backend/scripts/pipeline_tables.py
+
+# Part B4: csspastpapers.pk INVENTORY ONLY — reads public HTML pages and
+# writes a manual-fetch list. Downloads NO PDFs (terms do not grant
+# automated download). See data/sources/reports/csspastpapers_pk_manual_fetch.md
+backend/.venv/Scripts/python.exe backend/scripts/csspastpapers_inventory.py
 ```
 
 - Sources: official only (FPSC, Constitution of Pakistan, PID/ministries,
@@ -124,6 +133,12 @@ backend/.venv/Scripts/python.exe backend/scripts/purge_personal_only.py --apply
   read-time. This script never writes to `past_questions`.
 - Lesson drafting has its own daily call counter (`ai-lesson-drafting`
   in `pipeline_state`), separate from question tagging.
+- Part B additions: pre-2016 FPSC syllabi/rules/results come from
+  web.archive.org captures (CDX-verified, timestamps stored per record);
+  csspastpapers.pk was terms-checked and NOT downloaded (no licence for
+  automated copying) — `csspastpapers_inventory.py` lists 387
+  subject-year paper pages for manual fetch; Islamic subjects need a
+  human scholar (`docs/ISLAMIC_STUDIES_SCHOLAR_BRIEF.md`).
 
 <!-- PIPELINE-STATUS:START -->
 
@@ -132,15 +147,15 @@ backend/.venv/Scripts/python.exe backend/scripts/purge_personal_only.py --apply
 | Job | Status | Progress | Updated |
 | --- | --- | --- | --- |
 | `add-wiki-sources` | done | added=1 notFound=0 uncoveredBefore=1 | 2026-12-20T08:37:08 |
-| `build-source-library` | done | 22 sources in library; {'allowed': 3} | 2026-12-20T08:22:46 |
+| `build-source-library` | done | 53 sources in library; {'allowed': 1} | 2026-12-20T09:41:00 |
 | `draft-study-lessons` | done | drafted=0 notFound=0 noSource=0 failed=0 | 2026-12-20T08:39:11 |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
-| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-20T08:40:07 |
+| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-20T09:42:58 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-20T08:40:07 |
-| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-20T08:40:07 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-20T09:42:58 |
+| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-20T09:42:57 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->
