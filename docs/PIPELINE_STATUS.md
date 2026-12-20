@@ -89,10 +89,29 @@ Study-notes source library (`data/sources/`, gitignored):
 # hosts that fail Python TLS). Records decision + licence per source.
 backend/.venv/Scripts/python.exe backend/scripts/build_source_library.py
 
-# Draft AI study lessons per syllabus topic from ALLOWED sources only.
-# Dry-run first — shows how many Gemini calls are needed.
+# Draft AI study lessons per syllabus topic from USABLE sources only
+# (production_ok always; personal_only only while APP_MODE=personal).
+# Dry-run first — shows how many Gemini calls are needed. The daily cap
+# is SHARED with question tagging and tagging has priority: while the
+# AI-tagging backlog needs the day's calls, lesson drafting stops.
 backend/.venv/Scripts/python.exe backend/scripts/draft_study_lessons.py --dry-run
 backend/.venv/Scripts/python.exe backend/scripts/draft_study_lessons.py --subject "Pakistan Affairs"
+
+# Gap-fill: add Wikipedia/Wikibooks (CC BY-SA -> personal_only) for
+# compulsory-subject topics with no usable source
+backend/.venv/Scripts/python.exe backend/scripts/add_wiki_sources.py --dry-run
+backend/.venv/Scripts/python.exe backend/scripts/add_wiki_sources.py
+
+# Coverage report for the six compulsory subjects (--before-wiki compares)
+backend/.venv/Scripts/python.exe backend/scripts/source_coverage_report.py --before-wiki
+backend/.venv/Scripts/python.exe backend/scripts/source_coverage_report.py
+
+# Manual-check report: random ai_draft lessons + cited source passages
+backend/.venv/Scripts/python.exe backend/scripts/lesson_sample_report.py --subject "Pakistan Affairs" --count 10
+
+# Production prep: list/remove all personal_only sources/notes/embeddings
+backend/.venv/Scripts/python.exe backend/scripts/purge_personal_only.py --list
+backend/.venv/Scripts/python.exe backend/scripts/purge_personal_only.py --apply
 ```
 
 - Sources: official only (FPSC, Constitution of Pakistan, PID/ministries,
@@ -112,15 +131,16 @@ backend/.venv/Scripts/python.exe backend/scripts/draft_study_lessons.py --subjec
 
 | Job | Status | Progress | Updated |
 | --- | --- | --- | --- |
-| `build-source-library` | done | 22 sources in library; {'allowed': 2, 'restricted': 1} | 2026-12-20T08:03:53 |
-| `draft-study-lessons` | done | drafted=0 notFound=0 noSource=489 failed=0 | 2026-12-20T08:05:44 |
+| `add-wiki-sources` | done | added=1 notFound=0 uncoveredBefore=1 | 2026-12-20T08:37:08 |
+| `build-source-library` | done | 22 sources in library; {'allowed': 3} | 2026-12-20T08:22:46 |
+| `draft-study-lessons` | done | drafted=0 notFound=0 noSource=0 failed=0 | 2026-12-20T08:39:11 |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
-| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-20T08:06:47 |
+| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-20T08:40:07 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-20T08:06:47 |
-| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-20T08:06:47 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-20T08:40:07 |
+| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-20T08:40:07 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->
