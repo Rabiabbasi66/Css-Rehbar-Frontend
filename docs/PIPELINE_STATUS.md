@@ -121,6 +121,19 @@ backend/.venv/Scripts/python.exe backend/scripts/pipeline_tables.py
 # writes a manual-fetch list. Downloads NO PDFs (terms do not grant
 # automated download). See data/sources/reports/csspastpapers_pk_manual_fetch.md
 backend/.venv/Scripts/python.exe backend/scripts/csspastpapers_inventory.py
+
+# Depth audit: prints matched source passages for random topics so
+# keyword-only hits can be downgraded by hand (DEPTH_OVERRIDES in
+# source_coverage_report.py records each manual decision)
+backend/.venv/Scripts/python.exe backend/scripts/depth_audit_report.py --subject "General Science & Ability" --count 10
+
+# OCR pass for scanned FPSC PDFs with no text layer (needs Tesseract;
+# Urdu traineddata lives in data/tessdata/)
+backend/.venv/Scripts/python.exe backend/scripts/ocr_source_pdfs.py
+
+# MPT (MCQ Preliminary Test) draft syllabus topics — 5 sections,
+# status=draft, category=mpt; idempotent upsert by _id
+backend/.venv/Scripts/python.exe backend/scripts/import_mpt_syllabus.py
 ```
 
 - Sources: official only (FPSC, Constitution of Pakistan, PID/ministries,
@@ -151,11 +164,11 @@ backend/.venv/Scripts/python.exe backend/scripts/csspastpapers_inventory.py
 | `draft-study-lessons` | done | drafted=0 notFound=0 noSource=0 failed=0 | 2026-12-20T08:39:11 |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
-| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-20T09:42:58 |
+| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-20T13:19:09 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-20T09:42:58 |
-| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-20T09:42:57 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-20T13:19:09 |
+| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-20T13:19:08 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->
