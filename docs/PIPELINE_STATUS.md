@@ -237,6 +237,25 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
   25,947 (source 21,335 — the full Bible/Koran/books roughly doubled
   it; embedding now ~24 days at 900/day free tier). OpenStax full-text
   fetch running for biology/astronomy/precalculus/statistics.
+- 2026-12-21 embedding priority & storage safety: the five religious
+  texts (Sale Koran, SBE, Rhys Davids, Muir Annals, KJV Bible) are now
+  `useScope=blocked` via `BLOCKED_SOURCE_IDS` — Islamic Studies content
+  must come from scholar-verified sources only. Their 13,848 chunks
+  were deleted from `rag_chunks` (none were embedded yet); total is
+  now 12,099 chunks, ~10,249 pending. `embed_rag_chunks.py` gained
+  priority ordering — (a) past_question, (b) sources for compulsory +
+  MPT subjects, (c) other-subject sources, (d) everything else — plus
+  `--kind`/`--subject` filters, and never embeds `blocked` scope or
+  `BLOCKED_SOURCE_IDS` sources. Size check: full embedding projects to
+  ~124 MB total DB (24% of the 512 MB M0 limit — well under 70%);
+  M0 allows max 3 search indexes (we use 1), vectors ≤8192 dims (768
+  ok). Daily cap stays 900 texts/day. Largest sources by chunk count:
+  lit-gutenberg-hardy 654, gsa-gutenberg-mill-logic 652,
+  precis-gutenberg-king-english 613, precis-gutenberg-wood 611,
+  gutenberg-shakespeare 529, pk-constitution 529, pa-imf-2024 516.
+  Low-value candidates (NOT deleted, listed for owner decision):
+  fpsc-archive-syllabus-* (~600 chunks of superseded syllabi),
+  fpsc-islamic-syllabus (203 chunks — syllabus outline, not content).
 
 <!-- PIPELINE-STATUS:START -->
 
@@ -250,11 +269,11 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
 | `fetch-openstax-full` | done | books=9 pages=2712 fetched=0 | 2026-12-21T10:39:19 |
-| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T10:53:38 |
+| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T11:06:17 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-21T10:53:38 |
-| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T10:53:37 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-21T11:06:17 |
+| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T11:06:16 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->
