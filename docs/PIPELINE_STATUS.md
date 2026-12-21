@@ -195,6 +195,26 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
   automated copying) — `csspastpapers_inventory.py` lists 387
   subject-year paper pages for manual fetch; Islamic subjects need a
   human scholar (`docs/ISLAMIC_STUDIES_SCHOLAR_BRIEF.md`).
+- 2026-12-21 Phase B (PA sources): 17 new official sources added —
+  Finance Division Economic Survey 2025-26 chapters (overview, fiscal,
+  trade, energy, population, education), IMF Pakistan Article IV 2024,
+  National Security Policy 2022-2026, NISP 2014/2018, NACTA Act 2013,
+  PVE Policy 2024, PBS Census-2017 tables, MOFA foreign-policy + Kashmir
+  pages, UN Secretary-General Afghanistan report (2026), SCO Charter
+  (UN Treaty Series). All `production_ok`. `pa-nisp-2018` PDF exceeded
+  the 8 MB fetch cap; full 20 MB PDF was fetched once manually and text
+  extracted (76 pages). `pk-fpsc-syllabus` is now flagged
+  `noLessonExcerpts` — it is a topic list/bibliography, not lesson
+  content, and was self-matching every topic's keywords. `un-pakistan`
+  and `worldbank-pakistan` gained `extraSubjects: ["Pakistan Affairs"]`
+  (verified coverage: WB economy/energy/poverty; UN climate/security/
+  poverty passages). `MAX_SOURCES_PER_TOPIC` raised 3 → 4. All 18 PA
+  `not_found` topics now have ≥3 candidate sources; coverage quality
+  varies (NISP/NSP/IMF strongest for security topics; PES/IMF for
+  economy; MOFA for Kashmir/foreign policy). SAARC/ECO charters and a
+  dedicated nuclear-program source were NOT found in free official
+  form — those topics rely on NSP/NISP coverage. rag_chunks rebuilt:
+  10,923 chunks (source 6,311; lesson 59); ~9k pending embedding.
 
 <!-- PIPELINE-STATUS:START -->
 
@@ -203,16 +223,16 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
 | Job | Status | Progress | Updated |
 | --- | --- | --- | --- |
 | `add-wiki-sources` | done | added=1 notFound=0 uncoveredBefore=1 | 2026-12-20T08:37:08 |
-| `build-source-library` | done | 53 sources in library; {'allowed': 1} | 2026-12-20T09:41:00 |
-| `draft-study-lessons` | done | drafted=0 notFound=0 noSource=0 failed=0 | 2026-12-21T10:04:55 |
+| `build-source-library` | done | 70 sources in library; {'allowed': 17} | 2026-12-21T10:22:00 |
+| `draft-study-lessons` | done | drafted=0 notFound=0 noSource=0 failed=0 | 2026-12-21T10:31:10 |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
 | `fetch-openstax-full` | done | books=11 pages=3072 fetched=0 | 2026-12-21T09:55:32 |
-| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T10:06:10 |
+| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T10:27:32 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-21T10:06:09 |
-| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T10:06:09 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-21T10:27:32 |
+| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T10:27:32 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->
