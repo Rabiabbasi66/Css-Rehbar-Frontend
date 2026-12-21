@@ -66,3 +66,42 @@ For each topic the scholar should supply:
 Note: the last two are **Pakistani statutes** — a scholar/lawyer should
 verify against the official text (pakistancode.gov.pk) rather than
 paraphrase.
+
+## 2026-12-21 update — public-domain sources added (still needs scholar)
+
+The following public-domain texts are now in the source library
+(`production_ok`) and may feed lesson excerpts, but they are
+**historical/primary texts, not fatwas or modern scholarship**:
+
+- `is-koran-sale` — George Sale's 1734 English Quran translation +
+  preliminary discourse (Gutenberg #7440). Covers Quranic text and
+  Sale's historical intro; contains 18th-century commentary that a
+  scholar must vet.
+- `is-sbe-sacred-books` — Max Müller (ed.), *Sacred Books of the East*
+  (Gutenberg #12894): Vedic hymns, Zend-Avesta, Dhammapada,
+  Upanishads, selections from the Koran — comparative primary texts.
+- `is-buddhism-rhys-davids` — T. W. Rhys Davids, *Buddhism: Its History
+  and Literature* (1896, public domain).
+- `is-annals-early-caliphate` — Sir William Muir, *Annals of the Early
+  Caliphate* (1883, public domain): Rashidun/Umayyad/Abbasid history.
+- `is-bible-kjv` — King James Version Bible (public domain): Jewish and
+  Christian background texts.
+
+Topics that **still need scholar-supplied sources** (no reliable free
+text found; do NOT let AI paraphrase):
+
+- Human Rights & Status of Woman in Islam (contemporary rulings)
+- Public Administration and Governance in Islam (concept of public
+  office in Islamic polity — needs a recognised academic text)
+- Islamic Code of Life (needs a verified primary/secondary text)
+- Sirah of the Prophet Muhammad as Role Model (needs a recognised
+  seerah work — Muir/Sale only partially cover)
+- Islam and the World (needs modern academic IR/Islamic-studies text)
+- Hinduism historical background (Indus valley detail — SBE covers
+  religion, not history/archaeology)
+- Islamic Civilization and Culture (partial via Muir only)
+
+Hadith collections were deliberately NOT added: no clearly licensed,
+citable free hadith text was found (sunnah.com terms are unclear;
+archive.org scans vary). The scholar should supply verified hadith
+references instead.

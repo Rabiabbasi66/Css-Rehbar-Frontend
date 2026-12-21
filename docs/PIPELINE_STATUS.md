@@ -215,6 +215,28 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
   dedicated nuclear-program source were NOT found in free official
   form — those topics rely on NSP/NISP coverage. rag_chunks rebuilt:
   10,923 chunks (source 6,311; lesson 59); ~9k pending embedding.
+- 2026-12-21 Phase B part 2 (compulsory subjects): 9 new sources —
+  Islamic Studies got public-domain primary texts (Sale's Koran #7440,
+  Sacred Books of the East #12894, Rhys Davids' Buddhism 1896, Muir's
+  Annals of the Early Caliphate #72386, KJV Bible #10 — KJV and Koran
+  saved FULL length, not the usual 400 KB cap, so NT/deen are complete);
+  English Literature got Hardy's *Far from the Madding Crowd* (#107)
+  and Wordsworth's Poetical Works vol.1 (#10219); GSA got Wikibooks
+  Nutrition (CC BY-SA → personal_only) after nutrition.gov proved a
+  JS-only stub (`incompleteText`). `fpsc-islamic-syllabus` flagged
+  `noLessonExcerpts` (same syllabus-self-match problem as the FPSC
+  syllabus). `SUBJECT_ALIASES` maps MPT English/General
+  Abilities/General Knowledge/Islamic Studies onto the matching CSS
+  subjects' sources (MPT Urdu has none). `EXTRA_SUBJECT_OVERRIDES`
+  feeds the dated official PA documents (PES chapters, IMF, UN
+  Afghanistan report) into Current Affairs. Coverage check: every
+  compulsory-subject topic now has ≥1 candidate source except MPT Urdu;
+  English Lit Essays/Short Stories/Literary Theory and several Islamic
+  topics still lack *topical* sources (see scholar brief) — Gemini will
+  honestly return not_found where excerpts don't cover. Chunks rebuilt:
+  25,947 (source 21,335 — the full Bible/Koran/books roughly doubled
+  it; embedding now ~24 days at 900/day free tier). OpenStax full-text
+  fetch running for biology/astronomy/precalculus/statistics.
 
 <!-- PIPELINE-STATUS:START -->
 
@@ -223,16 +245,16 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
 | Job | Status | Progress | Updated |
 | --- | --- | --- | --- |
 | `add-wiki-sources` | done | added=1 notFound=0 uncoveredBefore=1 | 2026-12-20T08:37:08 |
-| `build-source-library` | done | 70 sources in library; {'allowed': 17} | 2026-12-21T10:22:00 |
+| `build-source-library` | done | 79 sources in library; {'allowed': 1} | 2026-12-21T10:46:12 |
 | `draft-study-lessons` | done | drafted=0 notFound=0 noSource=0 failed=0 | 2026-12-21T10:31:10 |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
-| `fetch-openstax-full` | done | books=11 pages=3072 fetched=0 | 2026-12-21T09:55:32 |
-| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T10:27:32 |
+| `fetch-openstax-full` | done | books=9 pages=2712 fetched=0 | 2026-12-21T10:39:19 |
+| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T10:53:38 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-21T10:27:32 |
-| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T10:27:32 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-21T10:53:38 |
+| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T10:53:37 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->
