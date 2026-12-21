@@ -96,6 +96,8 @@ backend/.venv/Scripts/python.exe backend/scripts/build_source_library.py
 # AI-tagging backlog needs the day's calls, lesson drafting stops.
 backend/.venv/Scripts/python.exe backend/scripts/draft_study_lessons.py --dry-run
 backend/.venv/Scripts/python.exe backend/scripts/draft_study_lessons.py --subject "Pakistan Affairs"
+# Redraft specific topics only (--topic-id always re-drafts, repeatable):
+backend/.venv/Scripts/python.exe backend/scripts/draft_study_lessons.py --topic-id <syllabus_topic_id>
 
 # Gap-fill: add Wikipedia/Wikibooks (CC BY-SA -> personal_only) for
 # compulsory-subject topics with no usable source
@@ -179,6 +181,14 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
   complete allowed sources left (FPSC syllabus + Constitution), so most
   PA content topics will honestly stay `not_found` until real sources
   are added.
+- 2026-12-21 lesson audit fixes: multi-paper sources (the FPSC syllabus
+  PDF) are now scoped to the topic's own `PAPER:` section so another
+  subject's text cannot leak into a lesson; every citation stores the
+  source `year`; time-sensitive topics whose newest cited source is
+  >2 years old get `mayBeOutdated` + "may be outdated - verify with a
+  recent source"; lessons have fixed sections (introduction, background,
+  keyPoints, causesOrDevelopments, impact, examAngle) and unsupported
+  sections say "not covered in our sources".
 - Part B additions: pre-2016 FPSC syllabi/rules/results come from
   web.archive.org captures (CDX-verified, timestamps stored per record);
   csspastpapers.pk was terms-checked and NOT downloaded (no licence for
@@ -194,15 +204,15 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
 | --- | --- | --- | --- |
 | `add-wiki-sources` | done | added=1 notFound=0 uncoveredBefore=1 | 2026-12-20T08:37:08 |
 | `build-source-library` | done | 53 sources in library; {'allowed': 1} | 2026-12-20T09:41:00 |
-| `draft-study-lessons` | done | drafted=9 notFound=18 noSource=0 failed=1 | 2026-12-21T09:14:17 |
+| `draft-study-lessons` | done | drafted=0 notFound=0 noSource=0 failed=0 | 2026-12-21T10:04:55 |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
 | `fetch-openstax-full` | done | books=11 pages=3072 fetched=0 | 2026-12-21T09:55:32 |
-| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T09:58:25 |
+| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T10:06:10 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-21T09:58:25 |
-| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T09:58:24 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-21T10:06:09 |
+| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T10:06:09 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->
