@@ -1,4 +1,4 @@
-import { apiRequest, simulateRequest, toApiUrl } from './apiClient';
+import { apiBlob, apiRequest, simulateRequest, toApiUrl } from './apiClient';
 import { getAuthToken } from './authService';
 
 /**
@@ -180,12 +180,23 @@ export async function getPastPapers({ subject = 'All', year = 'All' } = {}) {
   if (subject && subject !== 'All') params.set('subject', subject);
   if (year && String(year) !== 'All') params.set('year', String(year));
   const query = params.toString();
-  const response = await apiRequest(`/api/past-papers${query ? `?${query}` : ''}`);
+  const response = await authorizedRequest(`/api/past-papers${query ? `?${query}` : ''}`);
   const papers = (Array.isArray(response?.papers) ? response.papers : []).map((paper) => ({
     ...paper,
     pdfUrl: toApiUrl(paper.pdfUrl),
   }));
   return { data: papers };
+}
+
+/**
+ * Past-paper PDFs require a verified login, so they cannot be loaded through a
+ * plain <iframe src> or <a href>. Fetch with the auth token and return an
+ * object URL the caller must revoke with URL.revokeObjectURL.
+ */
+export async function getPastPaperObjectUrl(paperId) {
+  const token = await getAuthToken();
+  const blob = await apiBlob(`/api/past-papers/${encodeURIComponent(paperId)}/file`, { token });
+  return URL.createObjectURL(blob);
 }
 
 export async function getCurrentAffairsArticles({ simulateError = false } = {}) {

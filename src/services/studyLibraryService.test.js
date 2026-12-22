@@ -117,8 +117,8 @@ describe('studyLibraryService backend connection', () => {
       'http://localhost:8000/api/past-papers?subject=Pakistan+Affairs&year=2024',
       expect.objectContaining({
         method: 'GET',
-        headers: expect.not.objectContaining({
-          Authorization: expect.any(String),
+        headers: expect.objectContaining({
+          Authorization: 'Bearer test-id-token',
         }),
       })
     );

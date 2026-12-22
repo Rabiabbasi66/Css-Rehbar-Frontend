@@ -16,6 +16,8 @@ function makeResponse(status, payload) {
     ok: status >= 200 && status < 300,
     status,
     text: async () => (payload === undefined ? '' : JSON.stringify(payload)),
+    json: async () => (payload === undefined ? null : payload),
+    blob: async () => new Blob(['%PDF-1.4 fake']),
   };
 }
 
@@ -66,6 +68,22 @@ function makeBackend(initial = {}) {
       state.pdfs = [created, ...state.pdfs];
       return makeResponse(201, created);
     }
+    if (parsed.pathname === '/api/study-plan' && method === 'GET') {
+      return makeResponse(200, { selectedOptionalIds: [] });
+    }
+    if (/^\/api\/past-papers\/[^/]+\/file$/.test(parsed.pathname) && method === 'GET') {
+      const id = decodeURIComponent(parsed.pathname.split('/')[3]);
+      const paper = state.pdfs.find((item) => item.id === id);
+      if (!paper || !paper.pdfUrl) {
+        return makeResponse(404, {
+          error: {
+            code: 'PAST_PAPER_FILE_NOT_FOUND',
+            message: 'The past paper PDF file was not found.',
+          },
+        });
+      }
+      return makeResponse(200);
+    }
     if (parsed.pathname === '/api/past-papers' && method === 'GET') {
       const subject = parsed.searchParams.get('subject') || 'All';
       const year = parsed.searchParams.get('year') || 'All';
@@ -106,6 +124,8 @@ function makeBackend(initial = {}) {
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal('fetch', vi.fn());
+  URL.createObjectURL = vi.fn(() => 'blob:mock-pdf');
+  URL.revokeObjectURL = vi.fn();
 });
 
 afterEach(() => {
@@ -208,14 +228,11 @@ describe('Admin page upload area', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /open pdf viewer/i }));
     const iframe = await screen.findByTitle('pakistan-affairs-2025 PDF');
-    expect(iframe.getAttribute('src')).toBe(
-      'http://localhost:8000/api/past-papers/pp-1/file'
-    );
+    // Authenticated blob URL, not a bare backend URL.
+    expect(iframe.getAttribute('src')).toBe('blob:mock-pdf');
     expect(screen.getByText(/pdf viewer • past paper/i)).toBeTruthy();
     const download = screen.getByRole('link', { name: /download pdf/i });
-    expect(download.getAttribute('href')).toBe(
-      'http://localhost:8000/api/past-papers/pp-1/file?download=1'
-    );
+    expect(download.getAttribute('href')).toBe('blob:mock-pdf');
     expect(download.getAttribute('download')).toBe('pakistan-affairs-2025.pdf');
 
     studentView.unmount();
@@ -244,7 +261,7 @@ describe('Admin page upload area', () => {
       within(titleEl.parentElement).getByRole('button', { name: /open pdf viewer/i })
     );
     expect(await screen.findByText(/could not open pdf/i)).toBeTruthy();
-    expect(screen.getByText(/does not have a pdf file attached/i)).toBeTruthy();
+    expect(screen.getByText(/pdf file was not found/i)).toBeTruthy();
   });
 });
 

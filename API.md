@@ -211,7 +211,7 @@ All endpoints in this section require a verified `student` or `admin` user and o
 ## 5. Past Papers & Current Affairs
 
 ### `GET /api/past-papers?subject=All&year=All`
-- **Role:** Public or `student` | `admin`
+- **Role:** verified `student` | `admin` (401 unauthenticated, 403 unverified)
 - **Behavior:** Returns uploaded past papers from MongoDB, newest first. `subject` and `year` default to `All`; a specific subject/year filters exactly (non-matching filters return an empty list).
 - **Response (`200`):**
 ```json
@@ -235,7 +235,7 @@ All endpoints in this section require a verified `student` or `admin` user and o
 - `pdfUrl` is a backend-relative path; the frontend resolves it against `VITE_API_BASE_URL`. Storage keys and uploader IDs are never exposed.
 
 ### `GET /api/past-papers/{paper_id}/file`
-- **Role:** Public or `student` | `admin`
+- **Role:** verified `student` | `admin` (401 unauthenticated, 403 unverified)
 - **Query:** `download=true` returns the PDF as an attachment; default is inline for the viewer.
 - **Response (`200`):** Raw PDF bytes with `Content-Type: application/pdf`, a sanitized `Content-Disposition` filename, `Cache-Control: private, max-age=300`, and `X-Content-Type-Options: nosniff`.
 - **Errors:** `404 PAST_PAPER_NOT_FOUND` when metadata is missing, `404 PAST_PAPER_FILE_NOT_FOUND` when stored bytes are missing, `503 STORAGE_UNAVAILABLE` when the storage backend fails.
