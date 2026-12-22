@@ -256,6 +256,20 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
   Low-value candidates (NOT deleted, listed for owner decision):
   fpsc-archive-syllabus-* (~600 chunks of superseded syllabi),
   fpsc-islamic-syllabus (203 chunks — syllabus outline, not content).
+- 2026-12-22 Atlas/Mongo resilience: the old 5-second Mongo timeouts were
+  hardcoded kwargs in `app/db.py` (they override URI options). They are now
+  settings/env vars — `MONGODB_SERVER_SELECTION_TIMEOUT_MS` and
+  `MONGODB_CONNECT_TIMEOUT_MS` default 20000, `MONGODB_SOCKET_TIMEOUT_MS`
+  defaults 60000. SRV DNS uses ordered nameservers: `MONGODB_DNS_SERVERS`,
+  then the system resolver, then `MONGODB_DNS_FALLBACK_SERVERS`
+  (default `1.1.1.1,1.0.0.1`). `embed_rag_chunks.py` reads `rag_chunks` in
+  100-document cursor batches with a slim projection; `backup_data.py`
+  exports per collection in 100-document batches with transient retries and
+  only renames a hidden temp folder to the final backup name after the
+  manifest is complete. Gemini/Mongo transient errors (RemoteDisconnected,
+  timeouts, DNS) retry with backoff in embed/tag/draft jobs without spending
+  the daily AI quota or marking items permanently failed; CLI network/DNS
+  failures print one concise line instead of a traceback.
 
 <!-- PIPELINE-STATUS:START -->
 
@@ -265,14 +279,14 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
 | --- | --- | --- | --- |
 | `add-wiki-sources` | done | added=1 notFound=0 uncoveredBefore=1 | 2026-12-20T08:37:08 |
 | `build-source-library` | done | 79 sources in library; {'allowed': 1} | 2026-12-21T10:46:12 |
-| `draft-study-lessons` | done | drafted=0 notFound=0 noSource=0 failed=0 | 2026-12-21T10:31:10 |
+| `draft-study-lessons` | done | drafted=3 notFound=3 noSource=0 failed=5 | 2026-12-22T14:11:53 |
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
-| `fetch-openstax-full` | done | books=9 pages=2712 fetched=0 | 2026-12-21T10:39:19 |
+| `fetch-openstax-full` | done | books=1 pages=495 fetched=495 | 2026-12-21T11:20:07 |
 | `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T11:06:17 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-21T11:06:17 |
+| `tag-past-questions` | done | code=0 cache=0 ai=20 failed=0 pending=0 | 2026-12-22T14:10:19 |
 | `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T11:06:16 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
