@@ -329,6 +329,18 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
   | Admin Console | real (uploads, MCQ approval) |
   | Profile / Account | real (Firebase + server profile) |
 
+- 2026-12-27 Phase E readiness check (agent side done earlier in
+  Phase D): `rag_eval_questions.py` holds 150 questions — 30 each for
+  Pakistan Affairs, General Science & Ability, English Precis &
+  Composition, Current Affairs and Islamic Studies / Ethics — every
+  `expected` source id verified present in `library.jsonl` and its
+  chunk `subject` matches the eval subject filter (18 distinct
+  sources). `rag_eval.py` reports hit@1/hit@5 per subject and refuses
+  to run until the `rag_chunks_vector` Atlas index exists. Owner steps
+  once embedding finishes: create the index (docs/RAG_INDEX.md), then
+  `--check-index`, `--dry-run`, and the real run; send the JSON output
+  back for the per-subject report. No tuning before owner approval.
+
 <!-- PIPELINE-STATUS:START -->
 
 ## Auto-updated job status
