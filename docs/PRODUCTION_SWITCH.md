@@ -63,6 +63,27 @@ Everything that must change before **real students** can use the app. Personal m
 - Local JSON backup script added; production needs automated off-machine backups and a tested restore procedure.
 - Gemini free-tier settings placeholders added; AI endpoints remain sample responses and must not go live until queue/cache/cap and privacy rules are implemented.
 
+### Study-notes sources and `personal_only` licences
+
+- The study-notes source library (`data/sources/library.jsonl`) tags every
+  source with `useScope`: `production_ok` (official sources, CC BY,
+  public domain), `personal_only` (NC / SA licences — most OpenStax books,
+  Wikipedia/Wikibooks gap-fill pages) or `blocked`.
+- Lessons drafted from `personal_only` sources are stored with
+  `sourceScope: "personal_only"` and are only produced while
+  `APP_MODE=personal`.
+- **Before public launch**, list and remove all personal-only material:
+
+  ```bash
+  backend/.venv/Scripts/python.exe backend/scripts/purge_personal_only.py --list
+  backend/.venv/Scripts/python.exe backend/scripts/purge_personal_only.py --apply
+  ```
+
+  This removes `personal_only` records from the source library,
+  deletes `study_notes` built from them, and deletes matching embedding
+  docs. Verify the `--list` output first; raw files under
+  `data/sources/raw/` are gitignored and may be deleted manually.
+
 ### 2026-12-19 — Phase 2: Real tests
 
 - Tests are now server-side (`exam_attempts`, `weak_areas` collections keyed by `uid`): question selection from approved MCQs only, server start/expiry times, autosave/resume, server scoring, section scores, weak areas and history. Ensure these collections are included in production backup/restore tests and account-deletion verification.

@@ -154,7 +154,13 @@ export function CurriculumBrowser({ bookmarkedIds = [], onToggleBookmark, onReco
                 <div className={styles.rowBetween}>
                   <div>
                     <h3 className={styles.rowTitle}>{topic.title}</h3>
-                    <p className={styles.rowMeta}>{topic.lessons.length} lesson(s)</p>
+                    <p className={styles.rowMeta}>
+                      {topic.lessonState === 'ai_draft' && 'AI draft lesson • '}
+                      {topic.lessonState === 'not_found' && 'No lesson yet - sources missing • '}
+                      {topic.lessonState === 'none' && 'No lesson yet - sources missing • '}
+                      {topic.lessons.length} lesson(s)
+                      {topic.status === 'draft' ? ' • official syllabus' : ''}
+                    </p>
                   </div>
                   <Button variant="secondary" size="sm" onClick={() => handleSelectTopic(topic.id)}>
                     Open Topic
@@ -198,7 +204,20 @@ export function CurriculumBrowser({ bookmarkedIds = [], onToggleBookmark, onReco
         {activeLesson && !showQuiz && (
           <Card accent="teal" className={styles.lessonCard}>
             <div className={styles.rowBetween}>
-              <Badge tone="teal">{activeLesson.duration}</Badge>
+              <div className={styles.lessonBadges}>
+                <Badge tone={activeLesson.noteStatus === 'ai_draft' ? 'marigold' : 'teal'}>
+                  {activeLesson.duration}
+                </Badge>
+                {activeLesson.noteStatus === 'ai_draft' && (
+                  <Badge tone="marigold">AI draft - not human checked</Badge>
+                )}
+                {activeLesson.needsScholarReview && (
+                  <Badge tone="marigold">Needs scholar review</Badge>
+                )}
+                {activeLesson.mayBeOutdated && (
+                  <Badge tone="marigold">May be outdated</Badge>
+                )}
+              </div>
               <div className={styles.lessonActions}>
                 <Button
                   variant="secondary"
@@ -236,12 +255,32 @@ export function CurriculumBrowser({ bookmarkedIds = [], onToggleBookmark, onReco
               ))}
             </ul>
 
-            <div className={styles.lessonFooter}>
-              <Button variant="primary" size="md" onClick={() => setShowQuiz(true)}>
-                Take Lesson Quiz ({activeLesson.quiz.length} Questions)
-                <ChevronRight size={16} aria-hidden="true" />
-              </Button>
-            </div>
+            {activeLesson.freshnessNote && (
+              <p className={styles.freshnessNote}>{activeLesson.freshnessNote}</p>
+            )}
+
+            {Array.isArray(activeLesson.sources) && activeLesson.sources.length > 0 && (
+              <>
+                <h3 className={styles.subHeading}>Sources</h3>
+                <ul className={styles.sourcesList}>
+                  {activeLesson.sources.map((source, index) => (
+                    <li key={index}>
+                      {source.title}
+                      {source.year ? ` (${source.year})` : ''}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+
+            {activeLesson.quiz.length > 0 && (
+              <div className={styles.lessonFooter}>
+                <Button variant="primary" size="md" onClick={() => setShowQuiz(true)}>
+                  Take Lesson Quiz ({activeLesson.quiz.length} Questions)
+                  <ChevronRight size={16} aria-hidden="true" />
+                </Button>
+              </div>
+            )}
           </Card>
         )}
 

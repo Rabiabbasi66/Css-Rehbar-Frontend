@@ -31,3 +31,7 @@ e2e/failures/
 data/
 *.pdf
 *.PDF
+
+# Agent/tooling-only files (never commit)
+.devin/
+docs/HANDOFF.md

@@ -273,6 +273,15 @@ async function main() {
     assert.equal(users.unverified.emailVerified, false);
     console.log('Test users created: studentA, studentB, unverified, admin.');
 
+    const seededPapers = runPythonStep(
+      pyEnv,
+      ['-m', 'scripts.e2e_test_db', 'seed-past-papers'],
+      'seed past papers'
+    );
+    assert.equal(seededPapers.database, E2E_DB);
+    assert.equal(seededPapers.inserted, 2);
+    console.log('Past papers seeded: 2 (Pakistan Affairs + Economics, 2024).');
+
     backend = spawn(
       PYTHON,
       ['-m', 'uvicorn', 'app.main:app', '--host', '127.0.0.1', '--port', String(BACKEND_PORT)],
@@ -491,6 +500,15 @@ async function main() {
       );
     });
 
+    const levelSeed = runPythonStep(
+      pyEnv,
+      ['-m', 'scripts.e2e_test_db', 'seed-level-test'],
+      'seed level test MCQs'
+    );
+    assert.equal(levelSeed.database, E2E_DB);
+    assert.equal(levelSeed.inserted, 4);
+    console.log('Level test MCQs seeded: 4 approved questions.');
+
     await runTest('valid and invalid optional subject selections', async () => {
       const { page } = await openContext('studentA');
       await login(page, users.studentA);
@@ -557,12 +575,11 @@ async function main() {
       await openPrepare(page);
       await page.getByRole('heading', { name: /Quick baseline level check/i }).waitFor();
 
-      const answers = [
-        ['lt-1', 1],
-        ['lt-2', 0],
-        ['lt-3', 1],
-        ['lt-4', 0],
-      ];
+      const token = await getToken(page);
+      const levelQuestions = await api('/api/study-plan/level-test', { token });
+      assert.equal(levelQuestions.status, 200);
+      assert.equal(levelQuestions.json.questions.length, 4);
+      const answers = levelQuestions.json.questions.map((question) => [question.id, 0]);
       for (const [questionId, optionIdx] of answers) {
         await page.locator(`input[name="${questionId}"]`).nth(optionIdx).check();
       }
@@ -701,6 +718,61 @@ async function main() {
       assert.equal(bookmarks.json.bookmarks.length, 0);
       runState.mistakeId = mistakes.json.mistakes[0].id;
       runState.mistakePrompt = PA_WRONG_PROMPT;
+    });
+
+    await runTest('past papers require auth; student library lists and opens PDFs', async () => {
+      const anonList = await api('/api/past-papers');
+      assert.equal(anonList.status, 401);
+      const anonFile = await api('/api/past-papers/e2e-pp-pa-2024/file');
+      assert.equal(anonFile.status, 401);
+
+      const { page } = await openContext('studentA-past-papers');
+      await login(page, users.studentA);
+      await openPrepare(page);
+      await page.getByRole('tab', { name: /Past Papers/i }).click();
+
+      // Default "My subjects" filter: Pakistan Affairs (compulsory) shows;
+      // Economics (not selected by studentA) is hidden.
+      await page.getByRole('heading', { name: 'Pakistan Affairs 2024' }).waitFor();
+      assert.equal(await page.getByText('Economics 2024').count(), 0);
+
+      // Year filter narrows to 2024 (only seeded year anyway) and back.
+      const yearSelect = page.getByLabel('Year');
+      assert.equal(await yearSelect.inputValue(), 'All');
+      await yearSelect.selectOption('2024');
+      await page.getByRole('heading', { name: 'Pakistan Affairs 2024' }).waitFor();
+      await yearSelect.selectOption('All');
+
+      // "All subjects" reveals the Economics paper.
+      await page.getByLabel('Subject').selectOption('All');
+      await page.getByText('Economics 2024').waitFor();
+
+      // Open the PDF viewer: authenticated blob fetch must succeed.
+      await page
+        .getByRole('button', { name: /Open PDF Viewer/i })
+        .first()
+        .click();
+      await page.getByRole('link', { name: /Download PDF/i }).waitFor({ timeout: 20000 });
+      const frame = page.locator('iframe[title*="PDF"]');
+      assert.ok((await frame.count()) >= 1, 'PDF iframe missing');
+
+      // Close the viewer, then the questions panel lists the extracted
+      // questions with an honest "no answer" note (never an invented one).
+      await page.getByRole('button', { name: /^Close$/i }).click();
+      await page.getByRole('button', { name: /^Questions$/i }).first().click();
+      await page
+        .getByText('E2E question: Discuss the Ideology of Pakistan.')
+        .waitFor();
+      await page
+        .getByText('E2E question: Which body frames the federal budget?')
+        .waitFor();
+      assert.ok((await page.getByText('Answer not available yet').count()) >= 2);
+
+      // Switching back to "My subjects" hides the
+      // Economics card again.
+      await page.getByLabel('Subject').selectOption('mine');
+      await page.getByRole('heading', { name: 'Pakistan Affairs 2024' }).waitFor();
+      assert.equal(await page.getByText('Economics 2024').count(), 0);
     });
 
     await runTest('same account in a second browser context sees the same data', async () => {

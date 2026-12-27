@@ -9,8 +9,8 @@ export function Footer() {
         <div className={styles.brandCol}>
           <Logo size={30} showText subtitle={null} />
           <p className={styles.note}>
-            CSS exam preparation workspace for Pakistan. Powered by marked sample data in{' '}
-            <code>/src/services</code>.
+            CSS exam preparation workspace for Pakistan. Study content comes from the
+            app&apos;s own verified source library.
           </p>
         </div>
         <div className={styles.linksCol} aria-label="Footer navigation">
