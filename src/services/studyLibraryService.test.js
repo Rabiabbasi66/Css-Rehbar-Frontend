@@ -13,6 +13,7 @@ import {
   getBookmarks,
   getCurriculum,
   getMistakes,
+  getPastPaperQuestions,
   getPastPapers,
   recordMistake,
   removeMistake,
@@ -128,6 +129,35 @@ describe('studyLibraryService backend connection', () => {
     expect(fetchMock).toHaveBeenLastCalledWith(
       'http://localhost:8000/api/past-papers',
       expect.objectContaining({ method: 'GET' })
+    );
+  });
+
+  it('loads extracted questions for a past paper', async () => {
+    fetchMock.mockResolvedValueOnce(
+      makeResponse(200, {
+        paper: { id: 'pp-1', title: 'Pakistan Affairs 2024' },
+        questions: [
+          {
+            id: 'pp-1#0001',
+            number: 1,
+            questionType: 'descriptive',
+            answerStatus: 'not_applicable',
+            text: 'Discuss the Ideology of Pakistan.',
+            options: [],
+          },
+        ],
+      })
+    );
+    const result = await getPastPaperQuestions('pp-1');
+    expect(result.paper.id).toBe('pp-1');
+    expect(result.questions).toHaveLength(1);
+    expect(result.questions[0].answerStatus).toBe('not_applicable');
+    expect(fetchMock).toHaveBeenCalledWith(
+      'http://localhost:8000/api/past-papers/pp-1/questions',
+      expect.objectContaining({
+        method: 'GET',
+        headers: expect.objectContaining({ Authorization: 'Bearer test-id-token' }),
+      })
     );
   });
 

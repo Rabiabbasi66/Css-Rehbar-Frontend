@@ -50,7 +50,7 @@ const FAQ_ITEMS = [
     id: 'faq-data',
     question: 'Where does the study content come from?',
     answer:
-      'Curriculum subjects, topics, lessons, and quiz questions are loaded from the CSS Rehbar database, and your study plan, mistakes, and bookmarks are saved to your account. Past papers and current affairs briefings still use sample content in this stage and will be connected next.',
+      'Curriculum subjects, topics, lessons, past papers, current affairs, and your study plan, mistakes, and bookmarks are loaded from the CSS Rehbar database and saved to your account. AI-drafted lessons are always labelled, and nothing is invented when a source is missing.',
   },
   {
     id: 'faq-mobile',

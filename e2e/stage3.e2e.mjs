@@ -500,6 +500,15 @@ async function main() {
       );
     });
 
+    const levelSeed = runPythonStep(
+      pyEnv,
+      ['-m', 'scripts.e2e_test_db', 'seed-level-test'],
+      'seed level test MCQs'
+    );
+    assert.equal(levelSeed.database, E2E_DB);
+    assert.equal(levelSeed.inserted, 4);
+    console.log('Level test MCQs seeded: 4 approved questions.');
+
     await runTest('valid and invalid optional subject selections', async () => {
       const { page } = await openContext('studentA');
       await login(page, users.studentA);
@@ -566,12 +575,11 @@ async function main() {
       await openPrepare(page);
       await page.getByRole('heading', { name: /Quick baseline level check/i }).waitFor();
 
-      const answers = [
-        ['lt-1', 1],
-        ['lt-2', 0],
-        ['lt-3', 1],
-        ['lt-4', 0],
-      ];
+      const token = await getToken(page);
+      const levelQuestions = await api('/api/study-plan/level-test', { token });
+      assert.equal(levelQuestions.status, 200);
+      assert.equal(levelQuestions.json.questions.length, 4);
+      const answers = levelQuestions.json.questions.map((question) => [question.id, 0]);
       for (const [questionId, optionIdx] of answers) {
         await page.locator(`input[name="${questionId}"]`).nth(optionIdx).check();
       }
@@ -748,9 +756,20 @@ async function main() {
       const frame = page.locator('iframe[title*="PDF"]');
       assert.ok((await frame.count()) >= 1, 'PDF iframe missing');
 
-      // Close the viewer, then switching back to "My subjects" hides the
-      // Economics card again.
+      // Close the viewer, then the questions panel lists the extracted
+      // questions with an honest "no answer" note (never an invented one).
       await page.getByRole('button', { name: /^Close$/i }).click();
+      await page.getByRole('button', { name: /^Questions$/i }).first().click();
+      await page
+        .getByText('E2E question: Discuss the Ideology of Pakistan.')
+        .waitFor();
+      await page
+        .getByText('E2E question: Which body frames the federal budget?')
+        .waitFor();
+      assert.ok((await page.getByText('Answer not available yet').count()) >= 2);
+
+      // Switching back to "My subjects" hides the
+      // Economics card again.
       await page.getByLabel('Subject').selectOption('mine');
       await page.getByRole('heading', { name: 'Pakistan Affairs 2024' }).waitFor();
       assert.equal(await page.getByText('Economics 2024').count(), 0);

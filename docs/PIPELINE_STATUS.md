@@ -271,6 +271,64 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
   the daily AI quota or marking items permanently failed; CLI network/DNS
   failures print one concise line instead of a traceback.
 
+- 2026-12-27 Phase D2 (UI connected to real data):
+  - Past Papers: `GET /api/past-papers` now returns `questionCount` per
+    paper and a new `GET /api/past-papers/{id}/questions` endpoint lists
+    the extracted questions in paper order. The UI shows a "Questions"
+    panel per paper; every question shows "Answer not available yet"
+    because FPSC papers have no answer key — nothing is invented.
+    The reported "resource not found" 404 was the app's generic handler
+    for an unmatched path: every frontend path matches a committed
+    route, so the cause was a stale backend process (the past-papers
+    API was added after the frontend started calling it) — restart the
+    backend and the page works; E2E now covers list, PDF open and the
+    questions panel.
+  - Subjects & Lessons: `GET /api/curriculum` syllabus-draft topics now
+    carry `lessonState` (`ai_draft` / `not_found` / `none`) and merged
+    AI lessons carry `noteStatus`, `needsScholarReview`,
+    `needsHumanReview`, `mayBeOutdated`, `freshnessNote` and a `sources`
+    list with years. The UI labels them "AI draft - not human checked",
+    "Needs scholar review" and "May be outdated", lists sources, and
+    shows "No lesson yet - sources missing" for topics without a lesson.
+    `personal_only` notes are excluded when `APP_MODE=production`.
+  - Current Affairs: new `GET /api/current-affairs` returns only
+    `study_notes` ai_drafts for the Current Affairs subject that cite at
+    least one dated official source; `personal_only` notes are hidden in
+    production. `mcqs` is always empty until the verified question
+    pipeline exists. Demo articles (invented "Dawn" sources) removed
+    from the frontend; empty state says "Current affairs are not
+    available yet".
+  - Baseline level check: the 4 hardcoded demo questions are gone. The
+    check now uses up to 4 real `admin_mcqs` with `status: "approved"`;
+    with fewer than 4 approved MCQs the check is skipped and onboarding
+    goes straight to the dashboard. No demo fallback.
+  - Tests page: already server-driven — unlock rules (7 days, weekly,
+    90 days) come from `GET /api/tests/overview` and a question shortage
+    returns `409 INSUFFICIENT_APPROVED_QUESTIONS` with per-section
+    counts shown in the runner. No demo questions exist.
+  - Ask AI: the sample knowledge-base answers and sample writing
+    feedback are removed. The chat tab now calls the real
+    `GET /api/rag/search` and shows the actual retrieved source
+    passages with citations (generated answers arrive in Phase I);
+    Essay & Precise practice shows "not available yet" instead of
+    fake feedback. `aiSampleService.js` deleted.
+
+  Screen status (real data / demo / empty):
+
+  | Screen | Status |
+  | --- | --- |
+  | Login / Register / Verify email | real (Firebase Auth) |
+  | Study Dashboard | real (study plan from MongoDB) |
+  | Subjects & Lessons (curriculum) | real syllabus topics + AI-draft lessons with labels; topics without sources show "not found" |
+  | Past Papers | real (229 imported papers, PDFs via FileStorage, extracted questions; answers "not available yet") |
+  | Current Affairs | real endpoint; empty until dated official sources exist — no demo data |
+  | Baseline level check | real approved MCQs only; hidden when fewer than 4 exist |
+  | Tests (MPT / Grand / Mock) | real server-built attempts; "No test questions available yet" shortage state until approved MCQs exist |
+  | Ask AI | real RAG source search with citations; generated answers and writing feedback "not available yet" (Phase I) |
+  | Mistake Notebook / Bookmarks | real per-user data |
+  | Admin Console | real (uploads, MCQ approval) |
+  | Profile / Account | real (Firebase + server profile) |
+
 <!-- PIPELINE-STATUS:START -->
 
 ## Auto-updated job status
@@ -283,11 +341,11 @@ backend/.venv/Scripts/python.exe backend/scripts/rag_eval.py
 | `extract-past-paper-text` | done | 229 extracted, 0 skipped, 0 OCR, 0 failed, 0 poor | 2026-12-19T15:55:11 |
 | `extract-syllabus` | done | 555 topics, 48/51 subjects covered | 2026-12-19T16:39:55 |
 | `fetch-openstax-full` | done | books=1 pages=495 fetched=495 | 2026-12-21T11:20:07 |
-| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-21T11:06:17 |
+| `import-past-questions` | done | 1 questions from 1 papers, 0 failed | 2026-12-27T15:54:43 |
 | `import-syllabus` | done | 555 topics imported; 3 subjects not found | 2026-12-19T17:55:12 |
 | `parse-past-papers` | done | 229 parsed, 0 skipped, 29 flagged | 2026-12-19T16:03:49 |
-| `tag-past-questions` | done | code=0 cache=0 ai=20 failed=0 pending=0 | 2026-12-22T14:10:19 |
-| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-21T11:06:16 |
+| `tag-past-questions` | done | code=1 cache=0 ai=0 failed=0 pending=1 | 2026-12-27T15:54:43 |
+| `tag-past-questions-pending` | running | 1/1 deterministic tags applied | 2026-12-27T15:54:42 |
 | `tag-quality-report` | done | code=2377 ambiguous=609 unmatched=1249 -> tag_quality.md | 2026-12-19T18:06:21 |
 
 <!-- PIPELINE-STATUS:END -->

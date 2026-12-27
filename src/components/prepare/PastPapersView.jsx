@@ -1,7 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Bookmark, Download, FileText, X } from 'lucide-react';
 import { ADMIN_SUBJECTS, formatFileSize } from '../../services/adminService';
-import { getPastPaperObjectUrl, getPastPapers } from '../../services/studyLibraryService';
+import {
+  getPastPaperObjectUrl,
+  getPastPaperQuestions,
+  getPastPapers,
+} from '../../services/studyLibraryService';
 import { getStudyPlan } from '../../services/studyPlanService';
 import { COMPULSORY_SUBJECTS, findOptionalSubjectById } from '../../config/fpscSubjects';
 import { Badge } from '../ui/Badge';
@@ -27,6 +31,7 @@ export function PastPapersView({ bookmarkedIds = [], onToggleBookmark }) {
   const [objectUrl, setObjectUrl] = useState(null);
   const [viewerStatus, setViewerStatus] = useState('idle');
   const [viewerError, setViewerError] = useState('');
+  const [questionsByPaper, setQuestionsByPaper] = useState({});
   const objectUrlRef = useRef(null);
 
   const revokeObjectUrl = () => {
@@ -130,6 +135,91 @@ export function PastPapersView({ bookmarkedIds = [], onToggleBookmark }) {
 
   useEffect(() => () => revokeObjectUrl(), []);
 
+  const toggleQuestions = async (paper) => {
+    const current = questionsByPaper[paper.id];
+    if (current?.open) {
+      setQuestionsByPaper((prev) => ({
+        ...prev,
+        [paper.id]: { ...prev[paper.id], open: false },
+      }));
+      return;
+    }
+    setQuestionsByPaper((prev) => ({
+      ...prev,
+      [paper.id]: { ...(prev[paper.id] || {}), open: true, status: 'loading', error: '' },
+    }));
+    if (current?.status === 'ready') {
+      setQuestionsByPaper((prev) => ({
+        ...prev,
+        [paper.id]: { ...prev[paper.id], open: true },
+      }));
+      return;
+    }
+    try {
+      const res = await getPastPaperQuestions(paper.id);
+      setQuestionsByPaper((prev) => ({
+        ...prev,
+        [paper.id]: { open: true, status: 'ready', questions: res.questions },
+      }));
+    } catch (err) {
+      setQuestionsByPaper((prev) => ({
+        ...prev,
+        [paper.id]: {
+          open: true,
+          status: 'error',
+          error: err.message || 'Could not load questions for this paper.',
+        },
+      }));
+    }
+  };
+
+  const renderQuestions = (paper) => {
+    const state = questionsByPaper[paper.id];
+    if (!state?.open) return null;
+    return (
+      <div className={styles.questionsPanel}>
+        {state.status === 'loading' && (
+          <p className={styles.questionsNote}>Loading questions...</p>
+        )}
+        {state.status === 'error' && (
+          <p className={styles.questionsNote}>{state.error}</p>
+        )}
+        {state.status === 'ready' && state.questions.length === 0 && (
+          <p className={styles.questionsNote}>
+            No questions were extracted from this paper yet.
+          </p>
+        )}
+        {state.status === 'ready' &&
+          state.questions.map((q) => (
+            <div key={q.id} className={styles.questionItem}>
+              <div className={styles.questionHead}>
+                <span className={styles.questionNumber}>Q{q.number ?? '—'}</span>
+                <Badge tone={q.questionType === 'mcq' ? 'teal' : 'marigold'}>
+                  {q.questionType === 'mcq' ? 'MCQ' : 'Descriptive'}
+                </Badge>
+                {q.section && <span className={styles.questionSection}>{q.section}</span>}
+                {q.marks != null && (
+                  <span className={styles.questionMarks}>{q.marks} marks</span>
+                )}
+                {q.topicTitle && (
+                  <span className={styles.questionTopic}>{q.topicTitle}</span>
+                )}
+              </div>
+              <p className={styles.questionText}>{q.text}</p>
+              {Array.isArray(q.options) && q.options.length > 0 && (
+                <ul className={styles.questionOptions}>
+                  {q.options.map((option, index) => (
+                    <li key={index}>{option}</li>
+                  ))}
+                </ul>
+              )}
+              <p className={styles.answerNote}>Answer not available yet</p>
+            </div>
+          ))}
+      </div>
+    );
+  };
+
   const emptyMessage = (() => {
     if (subject === MY_SUBJECTS) {
       const base = `No papers yet for your subjects${yearLabel(year)}.`;
@@ -217,12 +307,24 @@ export function PastPapersView({ bookmarkedIds = [], onToggleBookmark }) {
                 <p className={styles.paperMeta}>
                   {paper.subject} • {paper.year}
                   {paper.fileSize ? ` • ${formatFileSize(paper.fileSize)} uploaded PDF` : ' • PDF'}
+                  {paper.questionCount > 0 ? ` • ${paper.questionCount} questions` : ''}
                 </p>
                 <div className={styles.cardActions}>
                   <Button variant="primary" size="sm" onClick={() => setActivePaper(paper)}>
                     <FileText size={15} aria-hidden="true" />
                     Open PDF Viewer
                   </Button>
+                  {paper.questionCount > 0 && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => toggleQuestions(paper)}
+                      aria-expanded={Boolean(questionsByPaper[paper.id]?.open)}
+                    >
+                      <FileText size={15} aria-hidden="true" />
+                      {questionsByPaper[paper.id]?.open ? 'Hide Questions' : 'Questions'}
+                    </Button>
+                  )}
                   <Button
                     variant="secondary"
                     size="sm"
@@ -243,6 +345,7 @@ export function PastPapersView({ bookmarkedIds = [], onToggleBookmark }) {
                     {isBookmarked ? 'Saved' : 'Save'}
                   </Button>
                 </div>
+                {renderQuestions(paper)}
               </Card>
             );
           })}

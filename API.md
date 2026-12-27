@@ -124,7 +124,8 @@ All endpoints in this section require a verified `student` or `admin` user and o
 
 ### `GET /api/study-plan/level-test`
 - **Role:** verified `student` | `admin`
-- **Response (`200`):** `{ "questions": [{ "id": "lt-1", "area": "...", "prompt": "...", "options": ["..."] }] }`. Correct answers are never sent; scoring happens on the server.
+- **Behavior:** Returns up to 4 real questions drawn from `admin_mcqs` with `status: "approved"` (oldest first). Correct answers are never sent; scoring happens on the server. When fewer than 4 approved MCQs exist the list is empty and onboarding skips the level check straight to the dashboard — the UI must not fall back to demo questions.
+- **Response (`200`):** `{ "questions": [{ "id": "<mcq id>", "area": "<subject>", "prompt": "...", "options": ["..."] }] }`
 
 ### `POST /api/study-plan/level-test`
 - **Role:** verified `student` | `admin`
@@ -169,6 +170,7 @@ All endpoints in this section require a verified `student` or `admin` user and o
 ### `GET /api/curriculum`
 - **Role:** verified `student` | `admin`
 - **Storage:** Seeded into the MongoDB `curriculum_subjects` collection by `scripts/seed_curriculum.py`. Shared read-only content; response keeps the `order` field internal.
+- **Syllabus drafts and AI lessons:** Topics imported from the official FPSC syllabus carry a `syllabus-*` id prefix and a `lessonState` field (`ai_draft`, `not_found`, or `none`). Lessons merged from `study_notes` with `status: "ai_draft"` include `noteStatus`, `needsScholarReview`, `needsHumanReview`, `mayBeOutdated`, `freshnessNote` and a `sources` list (`title` + `year`); the UI must label them "AI draft - not human checked". `personal_only`-scoped notes are excluded when `APP_MODE=production`.
 - **Response (`200`):**
 ```json
 {
@@ -233,6 +235,7 @@ All endpoints in this section require a verified `student` or `admin` user and o
 }
 ```
 - `pdfUrl` is a backend-relative path; the frontend resolves it against `VITE_API_BASE_URL`. Storage keys and uploader IDs are never exposed.
+- Each paper also carries `questionCount`: the number of questions extracted into `past_questions` for that paper (0 when none were parsed).
 
 ### `GET /api/past-papers/{paper_id}/file`
 - **Role:** verified `student` | `admin` (401 unauthenticated, 403 unverified)
@@ -240,33 +243,54 @@ All endpoints in this section require a verified `student` or `admin` user and o
 - **Response (`200`):** Raw PDF bytes with `Content-Type: application/pdf`, a sanitized `Content-Disposition` filename, `Cache-Control: private, max-age=300`, and `X-Content-Type-Options: nosniff`.
 - **Errors:** `404 PAST_PAPER_NOT_FOUND` when metadata is missing, `404 PAST_PAPER_FILE_NOT_FOUND` when stored bytes are missing, `503 STORAGE_UNAVAILABLE` when the storage backend fails.
 
+### `GET /api/past-papers/{paper_id}/questions`
+- **Role:** verified `student` | `admin` (401 unauthenticated, 403 unverified)
+- **Behavior:** Returns the paper metadata plus every question extracted from it, in paper order. FPSC publishes questions only — no answers exist, so `answerStatus` is `no_answer` (MCQ) or `not_applicable` (descriptive) and the UI must show "Answer not available yet" rather than inventing one.
+- **Response (`200`):**
+```json
+{
+  "paper": { "id": "pp-...", "title": "...", "subject": "...", "year": 2024 },
+  "questions": [
+    {
+      "id": "pp-...#0001",
+      "number": 1,
+      "questionType": "descriptive",
+      "section": "Section A",
+      "marks": 10,
+      "page": 1,
+      "text": "Discuss ...",
+      "options": [],
+      "subparts": [],
+      "answerStatus": "not_applicable",
+      "topicTitle": "...",
+      "tagStatus": "ai"
+    }
+  ]
+}
+```
+- **Errors:** `404 PAST_PAPER_NOT_FOUND` when the paper does not exist.
+
 ### `GET /api/current-affairs`
-- **Role:** Public or `student` | `admin`
+- **Role:** verified `student` | `admin` (401 unauthenticated, 403 unverified)
+- **Behavior:** Returns current-affairs items built only from real `study_notes` drafts for the Current Affairs subject whose citations include a publication year. Items without a dated official source are never returned; `personal_only`-scoped notes are excluded when `APP_MODE=production`. `mcqs` is always empty until a verified question pipeline exists — the UI must not invent practice questions.
 - **Response (`200`):**
 ```json
 {
   "articles": [
     {
-      "id": "ca-2026-1",
-      "title": "Indus Basin Resilience & Climate Adaptation Financing",
-      "source": "Dawn / Ministry of Climate Change Brief",
-      "date": "2026-11-18",
-      "category": "Climate & Water",
+      "id": "note-...",
+      "title": "...",
+      "source": "Economic Survey of Pakistan",
+      "date": "2025",
+      "category": "Current Affairs",
       "summary": "...",
       "keyAngles": ["..."],
-      "mcqs": [
-        {
-          "id": "ca1-m1",
-          "prompt": "...",
-          "options": ["..."],
-          "correctIndex": 0,
-          "explanation": "..."
-        }
-      ]
+      "mcqs": []
     }
   ]
 }
 ```
+- **Errors:** `503 DATABASE_UNAVAILABLE` when the database is unreachable; an empty `articles` list means no dated official sources exist yet.
 
 ---
 

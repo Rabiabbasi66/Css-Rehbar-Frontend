@@ -36,7 +36,14 @@ export function CurrentAffairsView({ bookmarkedIds = [], onToggleBookmark, onRec
 
   if (status === 'loading') return <StateView status="loading" title="Loading current affairs..." />;
   if (status === 'error') return <StateView status="error" message={error} onRetry={loadArticles} />;
-  if (status === 'empty') return <StateView status="empty" title="No current affairs briefings yet" />;
+  if (status === 'empty')
+    return (
+      <StateView
+        status="empty"
+        title="Current affairs are not available yet"
+        message="Current affairs appear here once official dated sources are in the database."
+      />
+    );
 
   const handleAnswer = (article, mcq, optionIdx) => {
     if (answers[mcq.id] !== undefined) return;
@@ -100,24 +107,26 @@ export function CurrentAffairsView({ bookmarkedIds = [], onToggleBookmark, onRec
             <p className={styles.summary}>{article.summary}</p>
 
             <ul className={styles.angles}>
-              {article.keyAngles.map((angle) => (
+              {(article.keyAngles || []).map((angle) => (
                 <li key={angle}>{angle}</li>
               ))}
             </ul>
 
-            <div className={styles.mcqToggleRow}>
-              <Button
-                variant={showMcqs ? 'secondary' : 'primary'}
-                size="sm"
-                onClick={() => setExpandedId(showMcqs ? null : article.id)}
-              >
-                {showMcqs ? 'Hide 5 MCQs' : `Practice ${article.mcqs.length} MCQs`}
-              </Button>
-            </div>
+            {(article.mcqs || []).length > 0 && (
+              <div className={styles.mcqToggleRow}>
+                <Button
+                  variant={showMcqs ? 'secondary' : 'primary'}
+                  size="sm"
+                  onClick={() => setExpandedId(showMcqs ? null : article.id)}
+                >
+                  {showMcqs ? 'Hide MCQs' : `Practice ${(article.mcqs || []).length} MCQs`}
+                </Button>
+              </div>
+            )}
 
             {showMcqs && (
               <div className={styles.mcqList}>
-                {article.mcqs.map((mcq, idx) => {
+                {(article.mcqs || []).map((mcq, idx) => {
                   const chosen = answers[mcq.id];
                   const answered = chosen !== undefined;
                   const isCorrect = chosen === mcq.correctIndex;
